@@ -14,11 +14,19 @@ private enum HierarchyKey {
     static let returnErrors = "AXCHRE"
     static let truncateStrings = "AXTRUNC"
 
-    // Result keys (pre-bridged NSString for zero-allocation NSDictionary/CFDictionary lookups)
-    static let value: NSString = "value"
-    static let count: NSString = "count"
-    static let error: NSString = "error"
-    static let incomplete: NSString = "incmplt"
+    // Result keys (pre-bridged CFString for direct CFDictionaryGetValue lookups)
+    static let value: CFString = "value" as CFString
+    static let count: CFString = "count" as CFString
+    static let error: CFString = "error" as CFString
+    static let incomplete: CFString = "incmplt" as CFString
+}
+
+@inline(__always)
+private func cfDictObject(_ dict: CFDictionary, key: CFTypeRef) -> AnyObject? {
+    guard let ptr = CFDictionaryGetValue(dict, Unmanaged.passUnretained(key).toOpaque()) else {
+        return nil
+    }
+    return Unmanaged<AnyObject>.fromOpaque(ptr).takeUnretainedValue()
 }
 
 // MARK: - dlsym resolution
@@ -125,10 +133,12 @@ extension Accessibility {
             }
         }
 
-        /// Look up one element's attribute data.
+        /// Look up one element's attribute data directly via `CFDictionaryGetValue`.
         public func snapshot(for element: Element) -> ElementSnapshot? {
-            guard let perElement = raw[element.raw] as? NSDictionary else { return nil }
-            return ElementSnapshot(raw: perElement)
+            guard let perElement = cfDictObject(raw as CFDictionary, key: element.raw),
+                  CFGetTypeID(perElement) == CFDictionaryGetTypeID()
+            else { return nil }
+            return ElementSnapshot(raw: perElement as! NSDictionary)
         }
 
         /// Iterate all element snapshots.
@@ -148,20 +158,21 @@ extension Accessibility {
 
             /// `true` for uninspectable sentinel entries (`{ "incmplt": true }`).
             public var isIncomplete: Bool {
-                raw.count == 1
-                    && (raw[HierarchyKey.incomplete] as? Bool) == true
+                CFDictionaryGetCount(raw as CFDictionary) == 1
+                    && (cfDictObject(raw as CFDictionary, key: HierarchyKey.incomplete) as? Bool) == true
             }
 
             /// Look up one attribute by name string.
             public func entry(for attributeName: String) -> AttributeEntry? {
-                guard let wrapper = raw.object(forKey: attributeName) as? NSDictionary else { return nil }
-                return AttributeEntry(raw: wrapper)
+                entry(for: attributeName as CFString)
             }
 
-            /// Look up one attribute by pre-bridged `CFString` (avoids Swift String bridging).
+            /// Look up one attribute by pre-bridged `CFString` (direct `CFDictionaryGetValue`, zero bridging).
             public func entry(for cfAttributeName: CFString) -> AttributeEntry? {
-                guard let wrapper = raw.object(forKey: cfAttributeName) as? NSDictionary else { return nil }
-                return AttributeEntry(raw: wrapper)
+                guard let wrapper = cfDictObject(raw as CFDictionary, key: cfAttributeName),
+                      CFGetTypeID(wrapper) == CFDictionaryGetTypeID()
+                else { return nil }
+                return AttributeEntry(raw: wrapper as! NSDictionary)
             }
 
             /// Look up one attribute by typed `Attribute.Name`.
@@ -183,23 +194,23 @@ extension Accessibility {
 
             /// The raw value for this attribute.
             public var value: Any? {
-                raw.object(forKey: HierarchyKey.value)
+                cfDictObject(raw as CFDictionary, key: HierarchyKey.value)
             }
 
             /// The value as an array, if it is one.
             public var arrayValue: [Any]? {
-                raw.object(forKey: HierarchyKey.value) as? [Any]
+                cfDictObject(raw as CFDictionary, key: HierarchyKey.value) as? [Any]
             }
 
             /// The value as a string, if it is one.
             public var stringValue: String? {
-                raw.object(forKey: HierarchyKey.value) as? String
+                cfDictObject(raw as CFDictionary, key: HierarchyKey.value) as? String
             }
 
             /// The value as element references, if applicable.
             public var elementValues: [Element]? {
-                guard let rawVal = raw.object(forKey: HierarchyKey.value),
-                      CFGetTypeID(rawVal as CFTypeRef) == CFArrayGetTypeID()
+                guard let rawVal = cfDictObject(raw as CFDictionary, key: HierarchyKey.value),
+                      CFGetTypeID(rawVal) == CFArrayGetTypeID()
                 else { return nil }
                 let cfArr = rawVal as! CFArray
                 let count = CFArrayGetCount(cfArr)
@@ -217,18 +228,18 @@ extension Accessibility {
 
             /// True array count (may exceed `arrayValue.count` when capped by `maxArrayCount`).
             public var count: Int? {
-                (raw.object(forKey: HierarchyKey.count) as? NSNumber)?.intValue
+                (cfDictObject(raw as CFDictionary, key: HierarchyKey.count) as? NSNumber)?.intValue
             }
 
             /// Error code for this attribute (only present with `returnAttributeErrors`).
             public var error: AXError? {
-                guard let num = raw.object(forKey: HierarchyKey.error) as? NSNumber else { return nil }
+                guard let num = cfDictObject(raw as CFDictionary, key: HierarchyKey.error) as? NSNumber else { return nil }
                 return AXError(rawValue: num.int32Value)
             }
 
             /// Whether this entry represents an error.
             public var isError: Bool {
-                raw.object(forKey: HierarchyKey.error) != nil
+                cfDictObject(raw as CFDictionary, key: HierarchyKey.error) != nil
             }
         }
     }
