@@ -104,7 +104,11 @@ extension AXTool {
             }
 
             print("Target: \(bundleID) (pid=\(pid), warmup=\(warmups), iterations=\(iters))")
-            print(String(format: "%-38s %10s %10s %10s  %@", "Benchmark", "Median", "Min", "Max", "Detail"))
+            func pad(_ s: String, _ width: Int, left: Bool = false) -> String {
+                let fill = String(repeating: " ", count: max(0, width - s.count))
+                return left ? s + fill : fill + s
+            }
+            print("\(pad("Benchmark", 38, left: true)) \(pad("Median", 10)) \(pad("Min", 10)) \(pad("Max", 10))  Detail")
             print(String(repeating: "-", count: 88))
 
             func measure(_ label: String, _ block: () throws -> String) {
