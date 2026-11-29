@@ -14,11 +14,11 @@ private enum HierarchyKey {
     static let returnErrors = "AXCHRE"
     static let truncateStrings = "AXTRUNC"
 
-    // Result keys
-    static let value = "value"
-    static let count = "count"
-    static let error = "error"
-    static let incomplete = "incmplt"
+    // Result keys (pre-bridged NSString for zero-allocation NSDictionary/CFDictionary lookups)
+    static let value: NSString = "value"
+    static let count: NSString = "count"
+    static let error: NSString = "error"
+    static let incomplete: NSString = "incmplt"
 }
 
 // MARK: - dlsym resolution
@@ -154,13 +154,19 @@ extension Accessibility {
 
             /// Look up one attribute by name string.
             public func entry(for attributeName: String) -> AttributeEntry? {
-                guard let wrapper = raw[attributeName] as? NSDictionary else { return nil }
+                guard let wrapper = raw.object(forKey: attributeName) as? NSDictionary else { return nil }
+                return AttributeEntry(raw: wrapper)
+            }
+
+            /// Look up one attribute by pre-bridged `CFString` (avoids Swift String bridging).
+            public func entry(for cfAttributeName: CFString) -> AttributeEntry? {
+                guard let wrapper = raw.object(forKey: cfAttributeName) as? NSDictionary else { return nil }
                 return AttributeEntry(raw: wrapper)
             }
 
             /// Look up one attribute by typed `Attribute.Name`.
             public func entry<T>(for name: Attribute<T>.Name) -> AttributeEntry? {
-                entry(for: name.value)
+                entry(for: name.cfValue)
             }
 
             /// All attribute names present in this snapshot.
@@ -177,41 +183,52 @@ extension Accessibility {
 
             /// The raw value for this attribute.
             public var value: Any? {
-                raw[HierarchyKey.value]
+                raw.object(forKey: HierarchyKey.value)
             }
 
             /// The value as an array, if it is one.
             public var arrayValue: [Any]? {
-                raw[HierarchyKey.value] as? [Any]
+                raw.object(forKey: HierarchyKey.value) as? [Any]
             }
 
             /// The value as a string, if it is one.
             public var stringValue: String? {
-                raw[HierarchyKey.value] as? String
+                raw.object(forKey: HierarchyKey.value) as? String
             }
 
             /// The value as element references, if applicable.
             public var elementValues: [Element]? {
-                guard let arr = raw[HierarchyKey.value] as? [AnyObject] else { return nil }
-                let elements = arr.compactMap { Element(erased: $0 as CFTypeRef) }
-                guard elements.count == arr.count else { return nil }
+                guard let rawVal = raw.object(forKey: HierarchyKey.value),
+                      CFGetTypeID(rawVal as CFTypeRef) == CFArrayGetTypeID()
+                else { return nil }
+                let cfArr = rawVal as! CFArray
+                let count = CFArrayGetCount(cfArr)
+                var elements: [Element] = []
+                elements.reserveCapacity(count)
+                let axTypeID = AXUIElementGetTypeID()
+                for i in 0..<count {
+                    let ptr = CFArrayGetValueAtIndex(cfArr, i)
+                    let item = Unmanaged<AnyObject>.fromOpaque(ptr!).takeUnretainedValue()
+                    guard CFGetTypeID(item) == axTypeID else { return nil }
+                    elements.append(Element(raw: item as! AXUIElement))
+                }
                 return elements
             }
 
             /// True array count (may exceed `arrayValue.count` when capped by `maxArrayCount`).
             public var count: Int? {
-                (raw[HierarchyKey.count] as? NSNumber)?.intValue
+                (raw.object(forKey: HierarchyKey.count) as? NSNumber)?.intValue
             }
 
             /// Error code for this attribute (only present with `returnAttributeErrors`).
             public var error: AXError? {
-                guard let num = raw[HierarchyKey.error] as? NSNumber else { return nil }
+                guard let num = raw.object(forKey: HierarchyKey.error) as? NSNumber else { return nil }
                 return AXError(rawValue: num.int32Value)
             }
 
             /// Whether this entry represents an error.
             public var isError: Bool {
-                raw[HierarchyKey.error] != nil
+                raw.object(forKey: HierarchyKey.error) != nil
             }
         }
     }

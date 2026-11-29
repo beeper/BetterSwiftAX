@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreFoundation
 import Foundation
 import OSLog
@@ -72,15 +73,55 @@ public extension Accessibility.Element {
 
     // - breadth-first, seems faster than dfs
     // - default max complexity to 3,600; if i dump the complexity of the Messages app right now i get ~360. x10 that, should be plenty
-    // - we can't turn `AXUIElement`s into e.g. `ObjectIdentifier`s and use that to track a set of seen elements and avoid cycles because
-    //   the objects aren't pooled; any given instance of `AXUIElement` in memory is "transient" and another may take its place
+    // - uses single-IPC `copyHierarchy` when available, falling back to per-element BFS IPC
     func recursiveChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
-        recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
+        let cfAttr = kAXChildrenAttribute as CFString
+        if let hierarchy = try? copyHierarchy(
+            requesting: [kAXChildrenAttribute],
+            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXChildrenAttribute])
+        ) {
+            return hierarchyBreadthFirstTraverse(
+                hierarchy: hierarchy,
+                childrenAttribute: cfAttr,
+                label: "children",
+                maxTraversalComplexity: maxTraversalComplexity
+            )
+        }
+        return recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
     }
 
     func recursiveSelectedChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
-        recursiveTraversal(label: "selected children", maxTraversalComplexity: maxTraversalComplexity) {
+        let cfAttr = kAXSelectedChildrenAttribute as CFString
+        if let hierarchy = try? copyHierarchy(
+            requesting: [kAXSelectedChildrenAttribute],
+            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXSelectedChildrenAttribute])
+        ) {
+            return hierarchyBreadthFirstTraverse(
+                hierarchy: hierarchy,
+                childrenAttribute: cfAttr,
+                label: "selected children",
+                maxTraversalComplexity: maxTraversalComplexity
+            )
+        }
+        return recursiveTraversal(label: "selected children", maxTraversalComplexity: maxTraversalComplexity) {
             try $0.selectedChildren()
+        }
+    }
+
+    private func hierarchyBreadthFirstTraverse(
+        hierarchy: Accessibility.HierarchyResult,
+        childrenAttribute: CFString,
+        label: String,
+        maxTraversalComplexity: Int
+    ) -> AnySequence<Accessibility.Element> {
+        breadthFirstTraverse(
+            root: self,
+            maxTraversalComplexity: maxTraversalComplexity,
+            onLimitReached: { complexity, queueCount in
+                logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
+            }
+        ) { elt in
+            hierarchy.snapshot(for: elt)?.entry(for: childrenAttribute)?.elementValues
         }
     }
 
@@ -108,7 +149,27 @@ public extension Accessibility.Element {
     }
 
     func recursivelyFindChild(withID id: String) -> Accessibility.Element? {
-        recursiveChildren().lazy.first {
+        if let hierarchy = try? copyHierarchy(
+            requesting: [kAXChildrenAttribute, kAXIdentifierAttribute],
+            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXChildrenAttribute])
+        ) {
+            let cfChildren = kAXChildrenAttribute as CFString
+            let cfID = kAXIdentifierAttribute as CFString
+            let traversal = hierarchyBreadthFirstTraverse(
+                hierarchy: hierarchy,
+                childrenAttribute: cfChildren,
+                label: "children",
+                maxTraversalComplexity: 3_600
+            )
+            for element in traversal {
+                if hierarchy.snapshot(for: element)?.entry(for: cfID)?.stringValue == id {
+                    return element
+                }
+            }
+            return nil
+        }
+
+        return recursiveChildren().lazy.first {
             (try? $0.identifier()) == id
         }
     }
