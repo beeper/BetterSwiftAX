@@ -217,3 +217,13 @@ struct DockObserverTests {
         stateLock.unlock()
     }
 }
+
+
+@Suite("Space.exists")
+struct SpaceExistsTests {
+    @Test func reportsActiveSpacePresentAndInvalidSpaceAbsent() throws {
+        let active = try Space.active()
+        #expect(try Space.exists(active.raw) == true)
+        #expect(try Space.exists(.max) == false)
+    }
+}
