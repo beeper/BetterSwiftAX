@@ -329,6 +329,49 @@ extension Accessibility.Element {
             Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 3), as: N3.AttributeValue.self)
         )
     }
+
+    /// Fetch any number of typed attributes in a single IPC round-trip (macOS 14+).
+    @available(macOS 14.0, *)
+    public func fetchMany<each N: AccessibilityAttributeName>(
+        _ keys: repeat KeyPath<Accessibility.Names, each N>,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) throws -> (repeat (each N).AttributeValue) {
+        let names = Accessibility.Names()
+        var cfNames: [CFString] = []
+        for key in repeat each keys {
+            cfNames.append(names[keyPath: key].cfValue)
+        }
+        let arr = try fetchRawCFArray(cfNames, options: .stopOnError, file: file, line: line)
+        var index = 0
+        func next<T>(_ type: T.Type) throws -> T {
+            defer { index += 1 }
+            return try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: index), as: type, file: file, line: line)
+        }
+        return (repeat try next((each N).AttributeValue.self))
+    }
+
+    /// Fetch any number of optional typed attributes in a single IPC round-trip (macOS 14+).
+    /// Missing or unsupported attributes decode as `nil` instead of throwing.
+    @available(macOS 14.0, *)
+    public func fetchManyOptional<each N: AccessibilityAttributeName>(
+        _ keys: repeat KeyPath<Accessibility.Names, each N>,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) throws -> (repeat (each N).AttributeValue?) {
+        let names = Accessibility.Names()
+        var cfNames: [CFString] = []
+        for key in repeat each keys {
+            cfNames.append(names[keyPath: key].cfValue)
+        }
+        let arr = try fetchRawCFArray(cfNames, options: [], file: file, line: line)
+        var index = 0
+        func next<T>(_ type: T.Type) -> T? {
+            defer { index += 1 }
+            return Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: index), as: type)
+        }
+        return (repeat next((each N).AttributeValue.self))
+    }
 }
 
 // MARK: - Server-Side Search Predicates (AXUIElementsForSearchPredicate)
