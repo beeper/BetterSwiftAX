@@ -122,4 +122,66 @@ struct TraversalTests {
 
         #expect(Array(seq) == [0] + children)
     }
+
+    /// Complete tree of the given depth and fanout, labelled in BFS order (root 0).
+    private static func completeTree(depth: Int, fanout: Int) -> [Int: [Int]] {
+        var tree: [Int: [Int]] = [:]
+        var level = [0]
+        var next = 1
+        for _ in 0..<depth {
+            var newLevel: [Int] = []
+            for node in level {
+                tree[node] = Array(next..<(next + fanout))
+                newLevel += tree[node]!
+                next += fanout
+            }
+            level = newLevel
+        }
+        for node in level { tree[node] = [] }
+        return tree
+    }
+
+    @Test(arguments: [1, 2, Int.max])
+    func deferredExpansionPreservesBreadthFirstOrder(expansionBatch: Int) {
+        let tree = Self.completeTree(depth: 4, fanout: 3)
+        let seq = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000, expansionBatch: expansionBatch) { tree[$0] }
+        #expect(Array(seq) == Array(0..<tree.count))
+    }
+
+    @Test func prefixOnlyExpandsWhatItNeeds() {
+        let tree = Self.completeTree(depth: 4, fanout: 3)
+        var expansions = 0
+        let seq = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000) { node -> [Int]? in
+            expansions += 1
+            return tree[node]
+        }
+        // Expand [0] → 1...3, [1,2,3] → 4...12, [4...12] → 13...39. That's 13 expansions for 25 nodes,
+        // where expanding every yielded node would cost 25.
+        #expect(Array(seq.prefix(25)) == Array(0..<25))
+        #expect(expansions == 13)
+
+        // One at a time: 25 nodes are reachable after expanding 0...8.
+        expansions = 0
+        let single = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000, expansionBatch: 1) { node -> [Int]? in
+            expansions += 1
+            return tree[node]
+        }
+        #expect(Array(single.prefix(25)) == Array(0..<25))
+        #expect(expansions == 8)
+    }
+
+    @Test(arguments: [1, Int.max])
+    func deferredExpansionHonorsComplexityBudget(expansionBatch: Int) {
+        let tree = Self.completeTree(depth: 4, fanout: 3)
+        var limitHits = 0
+        let seq = breadthFirstTraverse(
+            root: 0,
+            maxTraversalComplexity: 7,
+            expansionBatch: expansionBatch,
+            onLimitReached: { _, _ in limitHits += 1 }
+        ) { tree[$0] }
+        // Same nodes a one-at-a-time BFS yields before spending its budget of 7 expansions.
+        #expect(Array(seq) == Array(0..<7))
+        #expect(limitHits == 1)
+    }
 }
