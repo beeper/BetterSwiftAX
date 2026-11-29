@@ -125,3 +125,65 @@ struct ObserverPoolTests {
         #expect(weakFirst == nil)
     }
 }
+
+@Suite("Cached Names, Scoped Timeouts, and CFDictionary Snapshot Lookups")
+struct AdditionalPerfTests {
+    @Test func standardNamesReusePreBridgedCFStringInstances() {
+        let a = Accessibility.Names().role.cfValue
+        let b = Accessibility.Names().role.cfValue
+        #expect(Unmanaged.passUnretained(a).toOpaque() == Unmanaged.passUnretained(b).toOpaque())
+
+        let p1 = Accessibility.Names().position.cfValue
+        let p2 = Accessibility.Names().position.cfValue
+        #expect(Unmanaged.passUnretained(p1).toOpaque() == Unmanaged.passUnretained(p2).toOpaque())
+    }
+
+    @Test func withMessagingTimeoutRunsBodyAndReportsErrorsAtCallerLocation() throws {
+        let current = Accessibility.Element(pid: getpid())
+        let result = try current.withMessagingTimeout(0.25) { 42 }
+        #expect(result == 42)
+
+        let expectedLine = UInt(#line) + 2
+        expectCallerLocation(expectedLine: expectedLine) {
+            _ = try current.withMessagingTimeout(-1) { 0 }
+        }
+    }
+
+    @Test func hierarchyResultCFDictionaryLookupsWorkDirectly() throws {
+        let root = Accessibility.Element(pid: getpid())
+        let child = Accessibility.Element.systemWide
+        let perElement: NSDictionary = [
+            kAXRoleAttribute: ["value": "AXApplication"] as NSDictionary,
+            kAXChildrenAttribute: ["value": [child.raw] as NSArray, "count": 5] as NSDictionary,
+            kAXTitleAttribute: ["error": NSNumber(value: AXError.noValue.rawValue)] as NSDictionary,
+        ]
+        let incompleteDict: NSDictionary = ["incmplt": true]
+        var keyCallbacks = kCFTypeDictionaryKeyCallBacks
+        var valueCallbacks = kCFTypeDictionaryValueCallBacks
+        let raw = try #require(CFDictionaryCreateMutable(nil, 2, &keyCallbacks, &valueCallbacks))
+        CFDictionarySetValue(raw, Unmanaged.passUnretained(root.raw).toOpaque(), Unmanaged.passUnretained(perElement).toOpaque())
+        CFDictionarySetValue(raw, Unmanaged.passUnretained(child.raw).toOpaque(), Unmanaged.passUnretained(incompleteDict).toOpaque())
+
+        let hierarchy = Accessibility.HierarchyResult(raw: raw as NSDictionary)
+        let snap = try #require(hierarchy.snapshot(for: root))
+        #expect(!snap.isIncomplete)
+        #expect(snap.entry(for: kAXRoleAttribute)?.stringValue == "AXApplication")
+        #expect(snap.entry(for: kAXChildrenAttribute as CFString)?.elementValues == [child])
+        #expect(snap.entry(for: kAXChildrenAttribute as CFString)?.count == 5)
+        #expect(snap.entry(for: kAXTitleAttribute)?.isError == true)
+        #expect(snap.entry(for: kAXTitleAttribute)?.error == .noValue)
+
+        let childSnap = try #require(hierarchy.snapshot(for: child))
+        #expect(childSnap.isIncomplete)
+    }
+
+    @Test func variadicFetchManyReportsCallerLocationOnInvalidElement() {
+        if #available(macOS 14.0, *) {
+            let invalid = Accessibility.Element(pid: -1)
+            let expectedLine = UInt(#line) + 2
+            expectCallerLocation(expectedLine: expectedLine) {
+                _ = try invalid.fetchMany(\.role, \.title, \.identifier, \.position, \.size, \.isEnabled)
+            }
+        }
+    }
+}
