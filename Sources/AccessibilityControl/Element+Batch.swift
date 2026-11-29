@@ -31,15 +31,8 @@ extension Accessibility {
         file: StaticString,
         line: UInt
     ) throws -> T {
-        switch decodeMultipleAttributeEntry(raw, file: file, line: line) {
-        case .success(let value):
-            guard let converted: T = convertFromAX(value) else {
-                throw AccessibilityError(.failure, file: file, line: line)
-            }
-            return converted
-        case .failure(let error):
-            throw error
-        }
+        let value = try decodeMultipleAttributeEntry(raw, file: file, line: line).get()
+        return try (convertFromAX(value) as T?).orThrow(AccessibilityError(.failure, file: file, line: line))
     }
 
     @inline(__always)
@@ -47,13 +40,8 @@ extension Accessibility {
         _ raw: AnyObject,
         as _: T.Type
     ) -> T? {
-        if CFGetTypeID(raw) == AXValueGetTypeID() {
-            let axVal = raw as! AXValue
-            if AXValueGetType(axVal) == .axError {
-                return nil
-            }
-        }
-        return convertFromAX(raw)
+        guard case .success(let value) = decodeMultipleAttributeEntry(raw, file: #fileID, line: #line) else { return nil }
+        return convertFromAX(value)
     }
 }
 
@@ -85,15 +73,10 @@ extension Accessibility.Element {
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [Result<AnyObject, AccessibilityError>] {
-        guard !attributeNames.isEmpty else { return [] }
-        let rawValues = try copyRawAttributeValues(attributeNames as CFArray, options: options, file: file, line: line)
-        let count = CFArrayGetCount(rawValues)
         var results: [Result<AnyObject, AccessibilityError>] = []
-        results.reserveCapacity(count)
-        for index in 0..<count {
-            let ptr = CFArrayGetValueAtIndex(rawValues, index)
-            let obj = Unmanaged<AnyObject>.fromOpaque(ptr!).takeUnretainedValue()
-            results.append(Accessibility.decodeMultipleAttributeEntry(obj, file: file, line: line))
+        results.reserveCapacity(attributeNames.count)
+        try forEachAttributeValue(attributeNames, options: options, file: file, line: line) { _, result in
+            results.append(result)
         }
         return results
     }
@@ -105,15 +88,10 @@ extension Accessibility.Element {
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [String: Result<AnyObject, AccessibilityError>] {
-        guard !attributeNames.isEmpty else { return [:] }
-        let rawValues = try copyRawAttributeValues(attributeNames as CFArray, options: options, file: file, line: line)
-        let count = min(attributeNames.count, CFArrayGetCount(rawValues))
         var results: [String: Result<AnyObject, AccessibilityError>] = [:]
-        results.reserveCapacity(count)
-        for index in 0..<count {
-            let ptr = CFArrayGetValueAtIndex(rawValues, index)
-            let obj = Unmanaged<AnyObject>.fromOpaque(ptr!).takeUnretainedValue()
-            results[attributeNames[index]] = Accessibility.decodeMultipleAttributeEntry(obj, file: file, line: line)
+        results.reserveCapacity(attributeNames.count)
+        try forEachAttributeValue(attributeNames, options: options, file: file, line: line) { index, result in
+            results[attributeNames[index]] = result
         }
         return results
     }
@@ -124,19 +102,29 @@ extension Accessibility.Element {
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [String: AnyObject] {
-        guard !attributeNames.isEmpty else { return [:] }
-        let rawValues = try copyRawAttributeValues(attributeNames as CFArray, options: [], file: file, line: line)
-        let count = min(attributeNames.count, CFArrayGetCount(rawValues))
         var results: [String: AnyObject] = [:]
-        results.reserveCapacity(count)
-        for index in 0..<count {
-            let ptr = CFArrayGetValueAtIndex(rawValues, index)
-            let obj = Unmanaged<AnyObject>.fromOpaque(ptr!).takeUnretainedValue()
-            if case .success(let value) = Accessibility.decodeMultipleAttributeEntry(obj, file: file, line: line) {
+        results.reserveCapacity(attributeNames.count)
+        try forEachAttributeValue(attributeNames, options: [], file: file, line: line) { index, result in
+            if case .success(let value) = result {
                 results[attributeNames[index]] = value
             }
         }
         return results
+    }
+
+    /// Single-IPC batch fetch, calling `body` with each positional decoded entry.
+    private func forEachAttributeValue<Name>(
+        _ attributeNames: [Name],
+        options: AXCopyMultipleAttributeOptions,
+        file: StaticString,
+        line: UInt,
+        _ body: (Int, Result<AnyObject, AccessibilityError>) -> Void
+    ) throws {
+        guard !attributeNames.isEmpty else { return }
+        let rawValues = try copyRawAttributeValues(attributeNames as CFArray, options: options, file: file, line: line)
+        for index in 0..<min(attributeNames.count, CFArrayGetCount(rawValues)) {
+            body(index, Accessibility.decodeMultipleAttributeEntry(cfArrayObject(rawValues, at: index), file: file, line: line))
+        }
     }
 
     // MARK: - Typed Multi-Attribute Fetch (Single IPC)
@@ -154,11 +142,6 @@ extension Accessibility.Element {
         return arr
     }
 
-    @inline(__always)
-    private static func cfArrayObject(_ array: CFArray, at index: Int) -> AnyObject {
-        Unmanaged<AnyObject>.fromOpaque(CFArrayGetValueAtIndex(array, index)!).takeUnretainedValue()
-    }
-
     /// Fetch 2 typed attributes in a single IPC round-trip.
     public func fetch<N0: AccessibilityAttributeName, N1: AccessibilityAttributeName>(
         _ k0: KeyPath<Accessibility.Names, N0>,
@@ -172,8 +155,8 @@ extension Accessibility.Element {
             options: .stopOnError, file: file, line: line
         )
         return (
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line)
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line)
         )
     }
 
@@ -195,9 +178,9 @@ extension Accessibility.Element {
             options: .stopOnError, file: file, line: line
         )
         return (
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line)
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line)
         )
     }
 
@@ -221,10 +204,10 @@ extension Accessibility.Element {
             options: .stopOnError, file: file, line: line
         )
         return (
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 3), as: N3.AttributeValue.self, file: file, line: line)
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 3), as: N3.AttributeValue.self, file: file, line: line)
         )
     }
 
@@ -253,11 +236,11 @@ extension Accessibility.Element {
             options: .stopOnError, file: file, line: line
         )
         return (
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 3), as: N3.AttributeValue.self, file: file, line: line),
-            try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: 4), as: N4.AttributeValue.self, file: file, line: line)
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 2), as: N2.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 3), as: N3.AttributeValue.self, file: file, line: line),
+            try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: 4), as: N4.AttributeValue.self, file: file, line: line)
         )
     }
 
@@ -274,8 +257,8 @@ extension Accessibility.Element {
             options: [], file: file, line: line
         )
         return (
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self)
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self)
         )
     }
 
@@ -297,9 +280,9 @@ extension Accessibility.Element {
             options: [], file: file, line: line
         )
         return (
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 2), as: N2.AttributeValue.self)
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 2), as: N2.AttributeValue.self)
         )
     }
 
@@ -323,10 +306,10 @@ extension Accessibility.Element {
             options: [], file: file, line: line
         )
         return (
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 1), as: N1.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 2), as: N2.AttributeValue.self),
-            Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: 3), as: N3.AttributeValue.self)
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 0), as: N0.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 1), as: N1.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 2), as: N2.AttributeValue.self),
+            Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: 3), as: N3.AttributeValue.self)
         )
     }
 
@@ -346,7 +329,7 @@ extension Accessibility.Element {
         var index = 0
         func next<T>(_ type: T.Type) throws -> T {
             defer { index += 1 }
-            return try Accessibility.decodeTypedAttribute(Self.cfArrayObject(arr, at: index), as: type, file: file, line: line)
+            return try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: index), as: type, file: file, line: line)
         }
         return (repeat try next((each N).AttributeValue.self))
     }
@@ -368,121 +351,8 @@ extension Accessibility.Element {
         var index = 0
         func next<T>(_ type: T.Type) -> T? {
             defer { index += 1 }
-            return Accessibility.decodeOptionalAttribute(Self.cfArrayObject(arr, at: index), as: type)
+            return Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: index), as: type)
         }
         return (repeat next((each N).AttributeValue.self))
-    }
-}
-
-// MARK: - Server-Side Search Predicates (AXUIElementsForSearchPredicate)
-
-extension Accessibility {
-    /// Server-side search predicate for `AXUIElementsForSearchPredicate` / `AXUIElementCountForSearchPredicate`.
-    /// Supported by WebKit, Safari, Electron, and AppKit containers that implement AX search predicates.
-    public struct SearchPredicate: Sendable {
-        public enum Direction: String, Sendable {
-            case next = "AXDirectionNext"
-            case previous = "AXDirectionPrevious"
-        }
-
-        /// Search key(s), e.g. `"AXAnyTypeSearchKey"`, `"AXButtonSearchKey"`, `"AXLinkSearchKey"`,
-        /// `"AXHeadingSearchKey"`, `"AXStaticTextSearchKey"`, `"AXTextFieldSearchKey"`.
-        public var searchKeys: [String]
-        public var direction: Direction
-        public var startElement: Element?
-        public var resultsLimit: Int?
-        public var searchText: String?
-        public var visibleOnly: Bool?
-        public var immediateDescendantsOnly: Bool?
-
-        public init(
-            searchKeys: [String] = ["AXAnyTypeSearchKey"],
-            direction: Direction = .next,
-            startElement: Element? = nil,
-            resultsLimit: Int? = nil,
-            searchText: String? = nil,
-            visibleOnly: Bool? = nil,
-            immediateDescendantsOnly: Bool? = nil
-        ) {
-            self.searchKeys = searchKeys
-            self.direction = direction
-            self.startElement = startElement
-            self.resultsLimit = resultsLimit
-            self.searchText = searchText
-            self.visibleOnly = visibleOnly
-            self.immediateDescendantsOnly = immediateDescendantsOnly
-        }
-
-        internal func toCFDictionary() -> CFDictionary {
-            var dict: [String: Any] = [
-                "AXDirection": direction.rawValue,
-                "AXSearchKey": searchKeys.count == 1 ? searchKeys[0] : searchKeys,
-            ]
-            if let startElement {
-                dict["AXStartElement"] = startElement.raw
-            }
-            if let resultsLimit {
-                dict["AXResultsLimit"] = resultsLimit
-            }
-            if let searchText {
-                dict["AXSearchText"] = searchText
-            }
-            if let visibleOnly {
-                dict["AXVisibleOnly"] = visibleOnly
-            }
-            if let immediateDescendantsOnly {
-                dict["AXImmediateDescendantsOnly"] = immediateDescendantsOnly
-            }
-            return dict as CFDictionary
-        }
-    }
-}
-
-private let kAXUIElementsForSearchPredicateCF = "AXUIElementsForSearchPredicate" as CFString
-private let kAXUIElementCountForSearchPredicateCF = "AXUIElementCountForSearchPredicate" as CFString
-
-extension Accessibility.Element {
-    /// Execute a server-side search inside the target process using `AXUIElementsForSearchPredicate`.
-    public func searchElements(
-        matching predicate: Accessibility.SearchPredicate,
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) throws -> [Accessibility.Element] {
-        var result: AnyObject?
-        try Accessibility.check(
-            AXUIElementCopyParameterizedAttributeValue(
-                raw,
-                kAXUIElementsForSearchPredicateCF,
-                predicate.toCFDictionary(),
-                &result
-            ),
-            file: file,
-            line: line
-        )
-        return try result.flatMap(Accessibility.convertFromAX)
-            .orThrow(AccessibilityError(.failure, file: file, line: line))
-    }
-
-    /// Count matching elements inside the target process using `AXUIElementCountForSearchPredicate`.
-    public func searchElementCount(
-        matching predicate: Accessibility.SearchPredicate,
-        file: StaticString = #fileID,
-        line: UInt = #line
-    ) throws -> Int {
-        var result: AnyObject?
-        try Accessibility.check(
-            AXUIElementCopyParameterizedAttributeValue(
-                raw,
-                kAXUIElementCountForSearchPredicateCF,
-                predicate.toCFDictionary(),
-                &result
-            ),
-            file: file,
-            line: line
-        )
-        guard let num = result as? NSNumber else {
-            throw AccessibilityError(.failure, file: file, line: line)
-        }
-        return num.intValue
     }
 }

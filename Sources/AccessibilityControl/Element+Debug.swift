@@ -46,18 +46,15 @@ public extension Accessibility.Element {
     }
 
     func printAttributes<Target: TextOutputStream>(to ostream: inout Target) {
-        for act in (try? supportedActions()) ?? [] {
-            print("[action] \(act.name): \(act.description)", to: &ostream)
+        let props = dumpProperties()
+        for (name, description) in props.actions {
+            print("[action] \(name): \(description)", to: &ostream)
         }
-        if let supportedAttrs = try? supportedAttributes() {
-            let names = supportedAttrs.map(\.name.value)
-            let values = (try? copyPresentAttributeValues(names)) ?? [:]
-            for att in supportedAttrs {
-                print("[regular] \(att.name): \(values[att.name.value] as Any)", to: &ostream)
-            }
+        for (name, value) in props.attributes {
+            print("[regular] \(name): \(value)", to: &ostream)
         }
-        for att in (try? supportedParameterizedAttributes()) ?? [] {
-            print("[parameterized] \(att)", to: &ostream)
+        for name in props.parAttributes {
+            print("[parameterized] \(self): \(name)", to: &ostream)
         }
     }
 

@@ -29,6 +29,11 @@ private func cfDictObject(_ dict: CFDictionary, key: CFTypeRef) -> AnyObject? {
     return Unmanaged<AnyObject>.fromOpaque(ptr).takeUnretainedValue()
 }
 
+@inline(__always)
+internal func cfArrayObject(_ array: CFArray, at index: Int) -> AnyObject {
+    Unmanaged<AnyObject>.fromOpaque(CFArrayGetValueAtIndex(array, index)!).takeUnretainedValue()
+}
+
 // MARK: - dlsym resolution
 
 private typealias AXUIElementCopyHierarchyFn = @convention(c) (
@@ -180,6 +185,17 @@ extension Accessibility {
                 entry(for: name.cfValue)
             }
 
+            /// Calls `body` with each attribute's name and value, walking the snapshot once.
+            internal func forEachAttributeValue(_ body: (String, AnyObject) -> Void) {
+                for (key, wrapper) in raw {
+                    guard let name = key as? String,
+                          let wrapper = wrapper as? NSDictionary,
+                          let value = cfDictObject(wrapper as CFDictionary, key: HierarchyKey.value)
+                    else { continue }
+                    body(name, value)
+                }
+            }
+
             /// All attribute names present in this snapshot.
             public var attributeNames: [String] {
                 raw.allKeys.compactMap { $0 as? String }
@@ -218,8 +234,7 @@ extension Accessibility {
                 elements.reserveCapacity(count)
                 let axTypeID = AXUIElementGetTypeID()
                 for i in 0..<count {
-                    let ptr = CFArrayGetValueAtIndex(cfArr, i)
-                    let item = Unmanaged<AnyObject>.fromOpaque(ptr!).takeUnretainedValue()
+                    let item = cfArrayObject(cfArr, at: i)
                     guard CFGetTypeID(item) == axTypeID else { return nil }
                     elements.append(Element(raw: item as! AXUIElement))
                 }
