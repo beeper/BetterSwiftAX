@@ -159,13 +159,48 @@ struct ObserverTests {
             }
         }
 
-        // Wait for the target run loop to execute the queued removal+release block.
-        let deadline = Date().addingTimeInterval(1.0)
-        while (weakSentinel != nil || weakSubscription != nil) && Date() < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-
         #expect(weakSentinel == nil)
         #expect(weakSubscription == nil)
+    }
+
+    @Test func cancelAfterRunLoopThreadExitsReleasesSubscription() throws {
+        final class RunLoopBox: @unchecked Sendable {
+            var runLoop: RunLoop?
+        }
+
+        let pid = getpid()
+        let element = Accessibility.Element(pid: pid)
+        let loopBox = RunLoopBox()
+        // The thread hands back its run loop and exits without ever running it again.
+        let thread = Thread {
+            loopBox.runLoop = RunLoop.current
+        }
+        thread.start()
+        while !thread.isFinished {
+            usleep(1_000)
+        }
+        let runLoop = try #require(loopBox.runLoop)
+
+        weak var weakSubscription: ObserverSubscription?
+        weak var weakObserver: Accessibility.Observer?
+        var refcon: UnsafeMutableRawPointer?
+        do {
+            let observer = try Accessibility.Observer(pid: pid, on: runLoop)
+            weakObserver = observer
+            let subscription = ObserverSubscription(
+                observer: observer,
+                element: element,
+                notification: kAXFocusedWindowChangedNotification as CFString
+            ) { _ in }
+            weakSubscription = subscription
+            let token = subscription.activate { refcon = $0 }
+            token.cancel()
+        }
+
+        #expect(weakSubscription == nil)
+        #expect(weakObserver == nil)
+        let id = try #require(refcon.map { UInt(bitPattern: $0) })
+        // A callback still holding the stale refcon finds nothing to invoke.
+        #expect(ObserverSubscriptionRegistry.shared.subscription(for: id) == nil)
     }
 }
