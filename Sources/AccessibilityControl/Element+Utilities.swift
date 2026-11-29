@@ -20,40 +20,68 @@ private func isExpectedMissingAttribute(_ error: Error) -> Bool {
 }
 
 private struct BreadthFirstTraversalState<Node> {
-    var queue: [Node]
-    var head: Int = 0
+    /// Discovered nodes not yet yielded, in BFS order.
+    var ready: [Node]
+    var readyHead: Int = 0
+    /// Yielded nodes whose children have not been fetched yet, in BFS order.
+    var pending: [Node] = []
+    var pendingHead: Int = 0
     var complexity: Int = 0
 }
 
+/// Lazy breadth-first traversal. It yields exactly the nodes, in exactly the order, of a classic
+/// queue-based BFS that expands each node as it is yielded (including where
+/// `maxTraversalComplexity` cuts the walk off), but it defers fetching a node's children until it
+/// runs out of discovered nodes to yield, then expands up to `expansionBatch` pending nodes at once.
+///
+/// Deferring keeps `prefix(n)` cheap: a wide level discovered by one expansion is yielded without
+/// fetching anything else. `expansionBatch: 1` expands strictly one node at a time in BFS order,
+/// which callers that stop on a property found *during* expansion (a search hit) use to avoid
+/// fetching past the hit.
 internal func breadthFirstTraverse<Node>(
     root: Node,
     maxTraversalComplexity: Int,
+    expansionBatch: Int = .max,
     onLimitReached: ((Int, Int) -> Void)? = nil,
     childrenOf: @escaping (Node) -> [Node]?
 ) -> AnySequence<Node> {
-    return AnySequence(sequence(state: BreadthFirstTraversalState(queue: [root])) { state -> Node? in
-        guard state.complexity < maxTraversalComplexity else {
-            let remaining = state.queue.count - state.head
-            onLimitReached?(state.complexity, remaining)
-            return nil
-        }
+    let expansionBatch = max(1, expansionBatch)
+    return AnySequence(sequence(state: BreadthFirstTraversalState(ready: [root])) { state -> Node? in
+        while true {
+            let pendingCount = state.pending.count - state.pendingHead
+            guard state.complexity < maxTraversalComplexity else {
+                onLimitReached?(state.complexity, state.ready.count - state.readyHead + pendingCount)
+                return nil
+            }
 
-        guard state.head < state.queue.count else {
-            return nil
-        }
+            // A classic BFS yields a node only while fewer than `maxTraversalComplexity` earlier nodes
+            // expanded successfully. Pending nodes might all succeed, so only yield while that worst
+            // case still fits the budget; otherwise expand them first to learn the real count.
+            if state.readyHead < state.ready.count && state.complexity + pendingCount < maxTraversalComplexity {
+                let node = state.ready[state.readyHead]
+                state.readyHead += 1
+                if state.readyHead >= 1_024 && state.readyHead * 2 >= state.ready.count {
+                    state.ready.removeFirst(state.readyHead)
+                    state.readyHead = 0
+                }
+                state.pending.append(node)
+                return node
+            }
 
-        let elt = state.queue[state.head]
-        state.head += 1
-        if state.head >= 64 && state.head * 2 >= state.queue.count {
-            state.queue.removeFirst(state.head)
-            state.head = 0
+            guard pendingCount > 0 else { return nil }
+            // Every pending node was already yielded, so expanding any prefix of them keeps BFS order.
+            let end = state.pendingHead + min(expansionBatch, pendingCount)
+            for index in state.pendingHead..<end {
+                guard let children = childrenOf(state.pending[index]) else { continue }
+                state.complexity += 1
+                state.ready.append(contentsOf: children)
+            }
+            state.pendingHead = end
+            if state.pendingHead == state.pending.count {
+                state.pending.removeAll(keepingCapacity: true)
+                state.pendingHead = 0
+            }
         }
-
-        if let children = childrenOf(elt) {
-            state.complexity += 1
-            state.queue.append(contentsOf: children)
-        }
-        return elt
     })
 }
 
@@ -73,20 +101,24 @@ public extension Accessibility.Element {
 
     // - breadth-first, seems faster than dfs
     // - default max complexity to 3,600; if i dump the complexity of the Messages app right now i get ~360. x10 that, should be plenty
-    // - kept lazy (per-element IPC) so early-exiting callers don't pay upfront AXUIElementCopyHierarchy serialization cost
+    // - kept lazy so early-exiting callers don't pay upfront AXUIElementCopyHierarchy serialization cost; children are only
+    //   fetched when the walk runs out of discovered elements to yield
     func recursiveChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
-        recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
+        recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) {
+            try $0.elementArray(kAXChildrenAttribute as CFString) { try $0.children() }
+        }
     }
 
     func recursiveSelectedChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
         recursiveTraversal(label: "selected children", maxTraversalComplexity: maxTraversalComplexity) {
-            try $0.selectedChildren()
+            try $0.elementArray(kAXSelectedChildrenAttribute as CFString) { try $0.selectedChildren() }
         }
     }
 
-    /// Breadth-first search for the first descendant with `identifier == id`.
+    /// Breadth-first search for the first descendant (in BFS order) with `identifier == id`.
     /// Batches `AXChildren` and `AXIdentifier` into a single `AXUIElementCopyMultipleAttributeValues`
-    /// IPC per visited element while remaining lazy so matches stop immediately.
+    /// IPC per visited element (half of `main`'s two), expanding one element at a time so it stops
+    /// at the hit.
     func recursivelyFindChild(
         withID id: String,
         maxTraversalComplexity: Int = 3_600
@@ -95,10 +127,12 @@ public extension Accessibility.Element {
         let seq = breadthFirstTraverse(
             root: self,
             maxTraversalComplexity: maxTraversalComplexity,
+            expansionBatch: 1,
             onLimitReached: { complexity, queueCount in
                 logAccessibilityError("Recursive children traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
             }
         ) { elt in
+            guard matched == nil else { return nil }
             let children: [Accessibility.Element]?
             let identifier: String?
             do {
@@ -116,12 +150,37 @@ public extension Accessibility.Element {
             }
             return children
         }
+        // Expansions run one at a time in BFS order, so the first match recorded is the earliest one.
         for _ in seq {
-            if let matched {
-                return matched
-            }
+            if matched != nil { break }
         }
-        return nil
+        return matched
+    }
+
+    /// Reads an element-array attribute through `AXUIElementCopyMultipleAttributeValues` with a single
+    /// name. Apps answer that path markedly faster than `AXUIElementCopyAttributeValue` (on Messages, a
+    /// full `AXChildren` walk takes ~60% of the time), so traversals use it for every visited element.
+    /// Falls back to `single` when the batch API is unsupported or reports `noValue`, which some apps
+    /// return from the batch path for attributes the single call answers.
+    private func elementArray(
+        _ name: CFString,
+        single: (Accessibility.Element) throws -> [Accessibility.Element]
+    ) throws -> [Accessibility.Element] {
+        let raw: CFArray
+        do {
+            raw = try copyRawAttributeValues([name] as CFArray)
+        } catch let error as AccessibilityError where error.code == .notImplemented || error.code == .failure {
+            return try single(self)
+        }
+        guard CFArrayGetCount(raw) == 1 else { return try single(self) }
+        switch Accessibility.decodeMultipleAttributeEntry(cfArrayObject(raw, at: 0), file: #fileID, line: #line) {
+        case .success(let value):
+            return try ([Accessibility.Element](axRaw: value)).orThrow(AccessibilityError(.failure))
+        case .failure(let error) where error.code == .noValue:
+            return try single(self)
+        case .failure(let error):
+            throw error
+        }
     }
 
     private func recursiveTraversal(

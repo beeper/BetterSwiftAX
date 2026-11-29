@@ -21,6 +21,9 @@ extension AXTool {
         @Option(name: [.customShort("w"), .customLong("warmup")], help: "Number of warmup iterations before timing.")
         var warmup = 1
 
+        @Option(name: [.customLong("filter")], help: "Only run benchmarks whose label contains this text.")
+        var filter: String?
+
         mutating func run() throws {
             guard Accessibility.isTrusted() else {
                 throw ValidationError("Process is not trusted for Accessibility (System Settings -> Privacy & Security -> Accessibility).")
@@ -51,7 +54,9 @@ extension AXTool {
             print("\(pad("Benchmark", 38, left: true)) \(pad("Median", 10)) \(pad("Min", 10)) \(pad("Max", 10))  Detail")
             print(String(repeating: "-", count: 88))
 
+            let filter = self.filter
             func measure(_ label: String, _ block: () throws -> String) {
+                if let filter, !label.contains(filter) { return }
                 for _ in 0..<warmups {
                     _ = try? block()
                 }
@@ -254,7 +259,7 @@ extension AXTool {
                 return "\(tokens.count) tokens"
             }
 
-            measure("\(observerTargets.count)x pooled element.observe+cancel") {
+            measure("\(observerTargets.count)x element.observe+cancel") {
                 var tokens: [Accessibility.Observer.Token] = []
                 tokens.reserveCapacity(observerTargets.count)
                 for target in observerTargets {
