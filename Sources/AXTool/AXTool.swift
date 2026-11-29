@@ -11,6 +11,19 @@ struct AXTool: ParsableCommand {
     )
 }
 
+private func resolveTargetPID(bundleID: String, pid: pid_t?) throws -> pid_t {
+    if let pid {
+        guard NSRunningApplication(processIdentifier: pid) != nil else {
+            throw ValidationError("Found no running application with pid \(pid).")
+        }
+        return pid
+    }
+    guard let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+        throw ValidationError("Found no running applications with the bundle identifier \"\(bundleID)\".")
+    }
+    return runningApp.processIdentifier
+}
+
 extension AXTool {
     struct Dump: ParsableCommand {
         static let configuration = CommandConfiguration(
@@ -19,6 +32,9 @@ extension AXTool {
 
         @Argument(help: "The bundle identifier of the app to target.")
         var bundleID = "com.apple.MobileSMS"
+
+        @Option(name: [.customLong("pid")], help: "Target this process ID instead of the first app matching the bundle identifier (use for a separate instance launched with `open -n`).")
+        var pid: pid_t?
 
         @Flag(name: [.customShort("s"), .customLong("no-sections")], help: "Skips dumping sections.")
         var excludeSections = false
@@ -42,10 +58,7 @@ extension AXTool {
         var excludingPII = false
 
         mutating func run() throws {
-            guard let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-                throw ValidationError("Found no running applications with the bundle identifier \"\(bundleID)\".")
-            }
-            let app = Accessibility.Element(pid: runningApp.processIdentifier)
+            let app = Accessibility.Element(pid: try resolveTargetPID(bundleID: bundleID, pid: pid))
 
             var output = ""
             print("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>", to: &output)
@@ -72,6 +85,9 @@ extension AXTool {
         @Argument(help: "The bundle identifier of the app to target.")
         var bundleID = "com.apple.MobileSMS"
 
+        @Option(name: [.customLong("pid")], help: "Target this process ID instead of the first app matching the bundle identifier (use for a separate instance launched with `open -n`).")
+        var pid: pid_t?
+
         @Option(name: [.customShort("n"), .customLong("iterations")], help: "Number of timed iterations per benchmark (reports median, min, max).")
         var iterations = 3
 
@@ -82,10 +98,7 @@ extension AXTool {
             guard Accessibility.isTrusted() else {
                 throw ValidationError("Process is not trusted for Accessibility (System Settings -> Privacy & Security -> Accessibility).")
             }
-            guard let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-                throw ValidationError("Found no running applications with the bundle identifier \"\(bundleID)\".")
-            }
-            let pid = runningApp.processIdentifier
+            let pid = try resolveTargetPID(bundleID: bundleID, pid: self.pid)
             let app = Accessibility.Element(pid: pid)
             let iters = max(1, iterations)
             let warmups = max(0, warmup)
