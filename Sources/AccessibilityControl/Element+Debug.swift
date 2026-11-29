@@ -17,8 +17,13 @@ public extension Accessibility.Element {
         for act in (try? supportedActions()) ?? [] {
             props.actions.append((act.name, act.description))
         }
-        for att in (try? supportedAttributes()) ?? [] {
-            props.attributes.append((att.name, (try? att()) as Any))
+        if let supportedAttrs = try? supportedAttributes() {
+            let names = supportedAttrs.map(\.name.value)
+            let values = (try? copyPresentAttributeValues(names)) ?? [:]
+            props.attributes.reserveCapacity(supportedAttrs.count)
+            for att in supportedAttrs {
+                props.attributes.append((att.name, values[att.name.value] as Any))
+            }
         }
         for att in (try? supportedParameterizedAttributes()) ?? [] {
             props.parAttributes.append(att.name)
@@ -44,8 +49,12 @@ public extension Accessibility.Element {
         for act in (try? supportedActions()) ?? [] {
             print("[action] \(act.name): \(act.description)", to: &ostream)
         }
-        for att in (try? supportedAttributes()) ?? [] {
-            print("[regular] \(att.name): \((try? att()) as Any)", to: &ostream)
+        if let supportedAttrs = try? supportedAttributes() {
+            let names = supportedAttrs.map(\.name.value)
+            let values = (try? copyPresentAttributeValues(names)) ?? [:]
+            for att in supportedAttrs {
+                print("[regular] \(att.name): \(values[att.name.value] as Any)", to: &ostream)
+            }
         }
         for att in (try? supportedParameterizedAttributes()) ?? [] {
             print("[parameterized] \(att)", to: &ostream)
