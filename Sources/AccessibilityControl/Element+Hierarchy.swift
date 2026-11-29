@@ -180,8 +180,8 @@ extension Accessibility {
                 return AttributeEntry(raw: wrapper as! NSDictionary)
             }
 
-            /// Look up one attribute by typed `Attribute.Name`.
-            public func entry<T>(for name: Attribute<T>.Name) -> AttributeEntry? {
+            /// Look up one attribute by typed `Attribute.Name` or `MutableAttribute.Name`.
+            public func entry<N: AccessibilityAttributeName>(for name: N) -> AttributeEntry? {
                 entry(for: name.cfValue)
             }
 

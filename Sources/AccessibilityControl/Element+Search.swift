@@ -65,12 +65,17 @@ extension Accessibility {
     }
 }
 
+private enum CachedSearchNames {
+    static let elementsForSearchPredicate = Accessibility.Names.ParameterizedAttributeName<CFDictionary, [Accessibility.Element]>("AXUIElementsForSearchPredicate")
+    static let elementCountForSearchPredicate = Accessibility.Names.ParameterizedAttributeName<CFDictionary, Int>("AXUIElementCountForSearchPredicate")
+}
+
 extension Accessibility.Names {
     var elementsForSearchPredicate: ParameterizedAttributeName<CFDictionary, [Accessibility.Element]> {
-        "AXUIElementsForSearchPredicate"
+        CachedSearchNames.elementsForSearchPredicate
     }
     var elementCountForSearchPredicate: ParameterizedAttributeName<CFDictionary, Int> {
-        "AXUIElementCountForSearchPredicate"
+        CachedSearchNames.elementCountForSearchPredicate
     }
 }
 

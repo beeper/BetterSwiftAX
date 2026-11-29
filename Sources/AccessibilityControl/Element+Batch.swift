@@ -313,16 +313,17 @@ extension Accessibility.Element {
         )
     }
 
-    /// Fetch any number of typed attributes in a single IPC round-trip (macOS 14+).
+    /// Fetch any number (1+) of typed attributes in a single IPC round-trip (macOS 14+).
     @available(macOS 14.0, *)
-    public func fetchMany<each N: AccessibilityAttributeName>(
-        _ keys: repeat KeyPath<Accessibility.Names, each N>,
+    public func fetchMany<First: AccessibilityAttributeName, each Rest: AccessibilityAttributeName>(
+        _ first: KeyPath<Accessibility.Names, First>,
+        _ rest: repeat KeyPath<Accessibility.Names, each Rest>,
         file: StaticString = #fileID,
         line: UInt = #line
-    ) throws -> (repeat (each N).AttributeValue) {
+    ) throws -> (First.AttributeValue, repeat (each Rest).AttributeValue) {
         let names = Accessibility.Names()
-        var cfNames: [CFString] = []
-        for key in repeat each keys {
+        var cfNames: [CFString] = [names[keyPath: first].cfValue]
+        for key in repeat each rest {
             cfNames.append(names[keyPath: key].cfValue)
         }
         let arr = try fetchRawCFArray(cfNames, options: .stopOnError, file: file, line: line)
@@ -331,20 +332,21 @@ extension Accessibility.Element {
             defer { index += 1 }
             return try Accessibility.decodeTypedAttribute(cfArrayObject(arr, at: index), as: type, file: file, line: line)
         }
-        return (repeat try next((each N).AttributeValue.self))
+        return (try next(First.AttributeValue.self), repeat try next((each Rest).AttributeValue.self))
     }
 
-    /// Fetch any number of optional typed attributes in a single IPC round-trip (macOS 14+).
+    /// Fetch any number (1+) of optional typed attributes in a single IPC round-trip (macOS 14+).
     /// Missing or unsupported attributes decode as `nil` instead of throwing.
     @available(macOS 14.0, *)
-    public func fetchManyOptional<each N: AccessibilityAttributeName>(
-        _ keys: repeat KeyPath<Accessibility.Names, each N>,
+    public func fetchManyOptional<First: AccessibilityAttributeName, each Rest: AccessibilityAttributeName>(
+        _ first: KeyPath<Accessibility.Names, First>,
+        _ rest: repeat KeyPath<Accessibility.Names, each Rest>,
         file: StaticString = #fileID,
         line: UInt = #line
-    ) throws -> (repeat (each N).AttributeValue?) {
+    ) throws -> (First.AttributeValue?, repeat (each Rest).AttributeValue?) {
         let names = Accessibility.Names()
-        var cfNames: [CFString] = []
-        for key in repeat each keys {
+        var cfNames: [CFString] = [names[keyPath: first].cfValue]
+        for key in repeat each rest {
             cfNames.append(names[keyPath: key].cfValue)
         }
         let arr = try fetchRawCFArray(cfNames, options: [], file: file, line: line)
@@ -353,6 +355,6 @@ extension Accessibility.Element {
             defer { index += 1 }
             return Accessibility.decodeOptionalAttribute(cfArrayObject(arr, at: index), as: type)
         }
-        return (repeat next((each N).AttributeValue.self))
+        return (next(First.AttributeValue.self), repeat next((each Rest).AttributeValue.self))
     }
 }
