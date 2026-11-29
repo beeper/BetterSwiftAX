@@ -175,7 +175,7 @@ public struct XMLDumper {
         let namesStatus = AXUIElementCopyAttributeNames(element.raw, &rawNames)
         let supportedNames = (namesStatus == .success ? (rawNames as? [String]) : nil)
 
-        var batchValues: [String: AnyObject] = [:]
+        var batchValues: [String: AnyObject]? = nil
         if let supportedNames {
             let fetchSections = !shallow && includeSections
             var namesToFetch = supportedNames.filter { name in
@@ -187,11 +187,11 @@ public struct XMLDumper {
                 }
             }
             namesToFetch.append(kAXRoleAttribute)
-            batchValues = (try? element.copyPresentAttributeValues(namesToFetch)) ?? [:]
+            batchValues = try? element.copyPresentAttributeValues(namesToFetch)
         }
 
         let role: String
-        if let batchedRole = batchValues[kAXRoleAttribute] as? String {
+        if let batchedRole = batchValues?[kAXRoleAttribute] as? String {
             role = batchedRole
         } else {
             do {
@@ -209,9 +209,18 @@ public struct XMLDumper {
         // Attributes that contain ui elements (as opposed to string/rect/etc.) are emitted
         // as child XML elements instead of XML attributes.
         var attributes = [String: Any]()
-        attributes.reserveCapacity(batchValues.count)
-        for (name, value) in batchValues where !excludedAttributes.contains(name) {
-            attributes[name] = value
+        if let batchValues {
+            attributes.reserveCapacity(batchValues.count)
+            for (name, value) in batchValues where !excludedAttributes.contains(name) {
+                attributes[name] = value
+            }
+        } else if let supportedNames {
+            // Fallback when AXUIElementCopyMultipleAttributeValues is unsupported on this element.
+            for name in supportedNames where !excludedAttributes.contains(name) {
+                if let value = try? element.attribute(Accessibility.Attribute<Any>.Name(name))() {
+                    attributes[name] = value
+                }
+            }
         }
         let attributesPointingToElements = writeOpenTag(
             role: role, element: element, attributes: attributes,
@@ -270,7 +279,18 @@ public struct XMLDumper {
             return
         }
 
-        if includeSections, let sections = batchValues[Self.sectionsName] as? [[String: Any]] {
+        let sections: [[String: Any]]?
+        if includeSections {
+            if let batchValues {
+                sections = batchValues[Self.sectionsName] as? [[String: Any]]
+            } else {
+                sections = try? element.sections() as [[String: Any]]
+            }
+        } else {
+            sections = nil
+        }
+
+        if let sections {
             let includeSectionDesc = !excludedAttributes.contains(kAXDescriptionAttribute)
             for (index, section) in sections.enumerated() {
                 output.write(whitespace2)
@@ -294,12 +314,10 @@ public struct XMLDumper {
         }
 
         let children: [Accessibility.Element]?
-        if let rawChildren = batchValues[kAXChildrenAttribute] {
-            children = Accessibility.convertFromAX(rawChildren)
-        } else if supportedNames == nil {
-            children = try? element.children()
+        if let batchValues {
+            children = batchValues[kAXChildrenAttribute].flatMap(Accessibility.convertFromAX)
         } else {
-            children = nil
+            children = try? element.children()
         }
 
         guard let children else { return }

@@ -114,7 +114,12 @@ public extension Accessibility.Element {
             return sequence.first { (try? $0.identifier()) == id }
         }
         let cfID = kAXIdentifierAttribute as CFString
-        return sequence.first { hierarchy.snapshot(for: $0)?.entry(for: cfID)?.stringValue == id }
+        return sequence.first { elt in
+            if let snap = hierarchy.snapshot(for: elt), !snap.isIncomplete {
+                return snap.entry(for: cfID)?.stringValue == id
+            }
+            return (try? elt.identifier()) == id
+        }
     }
 
     /// Breadth-first traversal over `childrenAttribute`, backed by a single `copyHierarchy` IPC when
@@ -131,26 +136,7 @@ public extension Accessibility.Element {
         let onLimitReached: (Int, Int) -> Void = { complexity, queueCount in
             logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
         }
-        if let hierarchy = try? copyHierarchy(
-            requesting: [childrenAttribute] + prefetching,
-            options: Accessibility.HierarchyOptions(
-                arrayAttributes: [childrenAttribute],
-                maxArrayCount: maxArrayCount
-            )
-        ) {
-            let cfAttr = childrenAttribute as CFString
-            let sequence = breadthFirstTraverse(
-                root: self,
-                maxTraversalComplexity: maxTraversalComplexity,
-                onLimitReached: onLimitReached
-            ) { hierarchy.snapshot(for: $0)?.entry(for: cfAttr)?.elementValues }
-            return (sequence, hierarchy)
-        }
-        let sequence = breadthFirstTraverse(
-            root: self,
-            maxTraversalComplexity: maxTraversalComplexity,
-            onLimitReached: onLimitReached
-        ) { elt in
+        let fetchFallback: (Accessibility.Element) -> [Accessibility.Element]? = { elt in
             do {
                 return try fallback(elt)
             } catch {
@@ -160,6 +146,32 @@ public extension Accessibility.Element {
                 return nil
             }
         }
+        if let hierarchy = try? copyHierarchy(
+            requesting: [childrenAttribute] + prefetching,
+            options: Accessibility.HierarchyOptions(
+                arrayAttributes: [childrenAttribute],
+                maxArrayCount: maxArrayCount
+            )
+        ), let rootSnapshot = hierarchy.snapshot(for: self), !rootSnapshot.isIncomplete {
+            let cfAttr = childrenAttribute as CFString
+            let sequence = breadthFirstTraverse(
+                root: self,
+                maxTraversalComplexity: maxTraversalComplexity,
+                onLimitReached: onLimitReached
+            ) { elt in
+                guard let snap = hierarchy.snapshot(for: elt), !snap.isIncomplete else {
+                    return fetchFallback(elt)
+                }
+                return snap.entry(for: cfAttr)?.elementValues
+            }
+            return (sequence, hierarchy)
+        }
+        let sequence = breadthFirstTraverse(
+            root: self,
+            maxTraversalComplexity: maxTraversalComplexity,
+            onLimitReached: onLimitReached,
+            childrenOf: fetchFallback
+        )
         return (sequence, nil)
     }
 
