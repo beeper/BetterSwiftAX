@@ -7,7 +7,7 @@ import Foundation
 struct AXTool: ParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Exercise functionality in BetterSwiftAX.",
-        subcommands: [Dump.self]
+        subcommands: [Dump.self, Bench.self]
     )
 }
 
