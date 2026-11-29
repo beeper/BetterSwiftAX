@@ -6,52 +6,63 @@ public protocol AccessibilityConvertible {
     func axRaw() -> AnyObject?
 }
 
-private struct ConversionError: Error {}
-
 extension Array: AccessibilityConvertible where Element: AccessibilityConvertible {
     public init?(axRaw: AnyObject) {
         guard let elements = axRaw as? [AnyObject] else { return nil }
-        do {
-            // fail if even one element initializer fails
-            self = try elements.map {
-                try Element(axRaw: $0).orThrow(ConversionError())
-            }
-        } catch { // ConversionError
-            return nil
+        var result: [Element] = []
+        result.reserveCapacity(elements.count)
+        for item in elements {
+            guard let converted = Element(axRaw: item) else { return nil }
+            result.append(converted)
         }
+        self = result
     }
     public func axRaw() -> AnyObject? {
-        try? map {
-            try $0.axRaw().orThrow(ConversionError())
-        } as AnyObject
+        var result: [AnyObject] = []
+        result.reserveCapacity(count)
+        for item in self {
+            guard let raw = item.axRaw() else { return nil }
+            result.append(raw)
+        }
+        return result as AnyObject
     }
 }
 
 extension Dictionary: AccessibilityConvertible where Key == String, Value: AccessibilityConvertible {
     public init?(axRaw: AnyObject) {
         guard let elements = axRaw as? [String: AnyObject] else { return nil }
-        do {
-            self = try elements.mapValues {
-                try Value(axRaw: $0).orThrow(ConversionError())
-            }
-        } catch {
-            return nil
+        var result: [String: Value] = [:]
+        result.reserveCapacity(elements.count)
+        for (key, value) in elements {
+            guard let converted = Value(axRaw: value) else { return nil }
+            result[key] = converted
         }
+        self = result
     }
     public func axRaw() -> AnyObject? {
-        try? mapValues {
-            try $0.axRaw().orThrow(ConversionError())
-        } as AnyObject
+        var result: [String: AnyObject] = [:]
+        result.reserveCapacity(count)
+        for (key, value) in self {
+            guard let raw = value.axRaw() else { return nil }
+            result[key] = raw
+        }
+        return result as AnyObject
     }
 }
 
-public protocol AccessibilityPhantomName: LosslessStringConvertible, ExpressibleByStringLiteral {
+public protocol AccessibilityPhantomName: LosslessStringConvertible, ExpressibleByStringLiteral, Sendable {
     var value: String { get }
+    var cfValue: CFString { get }
     init(_ value: String)
+}
+
+public protocol AccessibilityAttributeName: AccessibilityPhantomName {
+    associatedtype AttributeValue
 }
 
 extension AccessibilityPhantomName {
     public var description: String { value }
+    public var cfValue: CFString { value as CFString }
     public init(_ cfString: CFString) {
         self.init(cfString as String)
     }
@@ -116,9 +127,14 @@ public enum Accessibility {
         ] as CFDictionary)
     }
 
+    @inlinable
     static func check(_ code: AXError, file: StaticString = #fileID, line: UInt = #line) throws {
         guard code != .success else { return }
         throw AccessibilityError(code, file: file, line: line)
+    }
+
+    static func convertToAX<T: AccessibilityConvertible>(_ value: T) -> AnyObject? {
+        value.axRaw()
     }
 
     static func convertToAX<T>(_ value: T) -> AnyObject? {
@@ -127,6 +143,10 @@ public enum Accessibility {
         } else {
             return value as AnyObject
         }
+    }
+
+    static func convertFromAX<T: AccessibilityConvertible>(_ value: AnyObject) -> T? {
+        T(axRaw: value)
     }
 
     static func convertFromAX<T>(_ value: AnyObject) -> T? {

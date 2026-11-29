@@ -17,7 +17,7 @@ extension AttributeProtocol {
     public func isSettable(file: StaticString = #fileID, line: UInt = #line) throws -> Bool {
         var isSettable: DarwinBoolean = false
         try Accessibility.check(
-            AXUIElementIsAttributeSettable(element.raw, name.value as CFString, &isSettable),
+            AXUIElementIsAttributeSettable(element.raw, name.cfValue, &isSettable),
             file: file, line: line
         )
         return isSettable.boolValue
@@ -26,7 +26,7 @@ extension AttributeProtocol {
     public func callAsFunction(file: StaticString = #fileID, line: UInt = #line) throws -> Value {
         var val: AnyObject?
         try Accessibility.check(
-            AXUIElementCopyAttributeValue(element.raw, name.value as CFString, &val),
+            AXUIElementCopyAttributeValue(element.raw, name.cfValue, &val),
             file: file, line: line
         )
         return try val.flatMap(Accessibility.convertFromAX)
@@ -35,11 +35,18 @@ extension AttributeProtocol {
 }
 
 extension Accessibility {
-    public final class Attribute<Value>: AttributeProtocol {
-        public struct Name: AccessibilityPhantomName {
+    public struct Attribute<Value>: AttributeProtocol, Sendable {
+        public struct Name: AccessibilityAttributeName, @unchecked Sendable {
+            public typealias AttributeValue = Value
             public let value: String
+            public let cfValue: CFString
             public init(_ value: String) {
                 self.value = value
+                self.cfValue = value as CFString
+            }
+            public init(_ cfString: CFString) {
+                self.value = cfString as String
+                self.cfValue = cfString
             }
         }
 
@@ -52,11 +59,18 @@ extension Accessibility {
         }
     }
 
-    public final class MutableAttribute<Value>: AttributeProtocol {
-        public struct Name: AccessibilityPhantomName {
+    public struct MutableAttribute<Value>: AttributeProtocol, Sendable {
+        public struct Name: AccessibilityAttributeName, @unchecked Sendable {
+            public typealias AttributeValue = Value
             public let value: String
+            public let cfValue: CFString
             public init(_ value: String) {
                 self.value = value
+                self.cfValue = value as CFString
+            }
+            public init(_ cfString: CFString) {
+                self.value = cfString as String
+                self.cfValue = cfString
             }
         }
 
@@ -72,17 +86,23 @@ extension Accessibility {
             let raw = try convertToAX(value)
                 .orThrow(AccessibilityError(.failure, file: file, line: line))
             try check(
-                AXUIElementSetAttributeValue(element.raw, name.value as CFString, raw),
+                AXUIElementSetAttributeValue(element.raw, name.cfValue, raw),
                 file: file, line: line
             )
         }
     }
 
-    public final class ParameterizedAttribute<Parameter, Return>: CustomStringConvertible {
-        public struct Name: AccessibilityPhantomName {
+    public struct ParameterizedAttribute<Parameter, Return>: CustomStringConvertible, Sendable {
+        public struct Name: AccessibilityPhantomName, @unchecked Sendable {
             public let value: String
+            public let cfValue: CFString
             public init(_ value: String) {
                 self.value = value
+                self.cfValue = value as CFString
+            }
+            public init(_ cfString: CFString) {
+                self.value = cfString as String
+                self.cfValue = cfString
             }
         }
 
@@ -103,7 +123,7 @@ extension Accessibility {
                 .orThrow(AccessibilityError(.failure, file: file, line: line))
             var result: AnyObject?
             try check(
-                AXUIElementCopyParameterizedAttributeValue(element.raw, name.value as CFString, rawValue, &result),
+                AXUIElementCopyParameterizedAttributeValue(element.raw, name.cfValue, rawValue, &result),
                 file: file, line: line
             )
             return try result.flatMap(convertFromAX)
@@ -117,7 +137,7 @@ extension AttributeProtocol where Value: RandomAccessCollection {
     public func count(file: StaticString = #fileID, line: UInt = #line) throws -> Int {
         var count: CFIndex = 0
         try Accessibility.check(
-            AXUIElementGetAttributeValueCount(element.raw, name.value as CFString, &count),
+            AXUIElementGetAttributeValueCount(element.raw, name.cfValue, &count),
             file: file, line: line
         )
         return count
@@ -126,7 +146,7 @@ extension AttributeProtocol where Value: RandomAccessCollection {
     public func callAsFunction(range: Range<Int>, file: StaticString = #fileID, line: UInt = #line) throws -> [Value.Element] {
         var values: CFArray?
         try Accessibility.check(
-            AXUIElementCopyAttributeValues(element.raw, name.value as CFString, range.startIndex, range.count, &values),
+            AXUIElementCopyAttributeValues(element.raw, name.cfValue, range.startIndex, range.count, &values),
             file: file, line: line
         )
         return try values.flatMap(Accessibility.convertFromAX)
