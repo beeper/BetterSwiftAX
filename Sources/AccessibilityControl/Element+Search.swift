@@ -1,0 +1,95 @@
+import ApplicationServices
+import Foundation
+
+// MARK: - Server-Side Search Predicates (AXUIElementsForSearchPredicate)
+
+extension Accessibility {
+    /// Server-side search predicate for `AXUIElementsForSearchPredicate` / `AXUIElementCountForSearchPredicate`.
+    /// Supported by WebKit, Safari, Electron, and AppKit containers that implement AX search predicates.
+    public struct SearchPredicate: Sendable {
+        public enum Direction: String, Sendable {
+            case next = "AXDirectionNext"
+            case previous = "AXDirectionPrevious"
+        }
+
+        /// Search key(s), e.g. `"AXAnyTypeSearchKey"`, `"AXButtonSearchKey"`, `"AXLinkSearchKey"`,
+        /// `"AXHeadingSearchKey"`, `"AXStaticTextSearchKey"`, `"AXTextFieldSearchKey"`.
+        public var searchKeys: [String]
+        public var direction: Direction
+        public var startElement: Element?
+        public var resultsLimit: Int?
+        public var searchText: String?
+        public var visibleOnly: Bool?
+        public var immediateDescendantsOnly: Bool?
+
+        public init(
+            searchKeys: [String] = ["AXAnyTypeSearchKey"],
+            direction: Direction = .next,
+            startElement: Element? = nil,
+            resultsLimit: Int? = nil,
+            searchText: String? = nil,
+            visibleOnly: Bool? = nil,
+            immediateDescendantsOnly: Bool? = nil
+        ) {
+            self.searchKeys = searchKeys
+            self.direction = direction
+            self.startElement = startElement
+            self.resultsLimit = resultsLimit
+            self.searchText = searchText
+            self.visibleOnly = visibleOnly
+            self.immediateDescendantsOnly = immediateDescendantsOnly
+        }
+
+        internal func toCFDictionary() -> CFDictionary {
+            var dict: [String: Any] = [
+                "AXDirection": direction.rawValue,
+                "AXSearchKey": searchKeys.count == 1 ? searchKeys[0] : searchKeys,
+            ]
+            if let startElement {
+                dict["AXStartElement"] = startElement.raw
+            }
+            if let resultsLimit {
+                dict["AXResultsLimit"] = resultsLimit
+            }
+            if let searchText {
+                dict["AXSearchText"] = searchText
+            }
+            if let visibleOnly {
+                dict["AXVisibleOnly"] = visibleOnly
+            }
+            if let immediateDescendantsOnly {
+                dict["AXImmediateDescendantsOnly"] = immediateDescendantsOnly
+            }
+            return dict as CFDictionary
+        }
+    }
+}
+
+extension Accessibility.Names {
+    var elementsForSearchPredicate: ParameterizedAttributeName<CFDictionary, [Accessibility.Element]> {
+        "AXUIElementsForSearchPredicate"
+    }
+    var elementCountForSearchPredicate: ParameterizedAttributeName<CFDictionary, Int> {
+        "AXUIElementCountForSearchPredicate"
+    }
+}
+
+extension Accessibility.Element {
+    /// Execute a server-side search inside the target process using `AXUIElementsForSearchPredicate`.
+    public func searchElements(
+        matching predicate: Accessibility.SearchPredicate,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) throws -> [Accessibility.Element] {
+        try self.elementsForSearchPredicate(predicate.toCFDictionary(), file: file, line: line)
+    }
+
+    /// Count matching elements inside the target process using `AXUIElementCountForSearchPredicate`.
+    public func searchElementCount(
+        matching predicate: Accessibility.SearchPredicate,
+        file: StaticString = #fileID,
+        line: UInt = #line
+    ) throws -> Int {
+        try self.elementCountForSearchPredicate(predicate.toCFDictionary(), file: file, line: line)
+    }
+}

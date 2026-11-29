@@ -78,79 +78,81 @@ public extension Accessibility.Element {
         maxTraversalComplexity: Int = 3_600,
         maxArrayCount: Int? = nil
     ) -> AnySequence<Accessibility.Element> {
-        let cfAttr = kAXChildrenAttribute as CFString
-        if let hierarchy = try? copyHierarchy(
-            requesting: [kAXChildrenAttribute],
-            options: Accessibility.HierarchyOptions(
-                arrayAttributes: [kAXChildrenAttribute],
-                maxArrayCount: maxArrayCount
-            )
-        ) {
-            return hierarchyBreadthFirstTraverse(
-                hierarchy: hierarchy,
-                childrenAttribute: cfAttr,
-                label: "children",
-                maxTraversalComplexity: maxTraversalComplexity
-            )
-        }
-        return recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
+        traversal(
+            childrenAttribute: kAXChildrenAttribute,
+            label: "children",
+            maxTraversalComplexity: maxTraversalComplexity,
+            maxArrayCount: maxArrayCount
+        ) { try $0.children() }.sequence
     }
 
     func recursiveSelectedChildren(
         maxTraversalComplexity: Int = 3_600,
         maxArrayCount: Int? = nil
     ) -> AnySequence<Accessibility.Element> {
-        let cfAttr = kAXSelectedChildrenAttribute as CFString
+        traversal(
+            childrenAttribute: kAXSelectedChildrenAttribute,
+            label: "selected children",
+            maxTraversalComplexity: maxTraversalComplexity,
+            maxArrayCount: maxArrayCount
+        ) { try $0.selectedChildren() }.sequence
+    }
+
+    func recursivelyFindChild(
+        withID id: String,
+        maxTraversalComplexity: Int = 3_600,
+        maxArrayCount: Int? = nil
+    ) -> Accessibility.Element? {
+        let (sequence, hierarchy) = traversal(
+            childrenAttribute: kAXChildrenAttribute,
+            prefetching: [kAXIdentifierAttribute],
+            label: "children",
+            maxTraversalComplexity: maxTraversalComplexity,
+            maxArrayCount: maxArrayCount
+        ) { try $0.children() }
+        guard let hierarchy else {
+            return sequence.first { (try? $0.identifier()) == id }
+        }
+        let cfID = kAXIdentifierAttribute as CFString
+        return sequence.first { hierarchy.snapshot(for: $0)?.entry(for: cfID)?.stringValue == id }
+    }
+
+    /// Breadth-first traversal over `childrenAttribute`, backed by a single `copyHierarchy` IPC when
+    /// available (also prefetching `prefetching` attributes, returned via the hierarchy), otherwise
+    /// falling back to one `fallback` IPC per element.
+    private func traversal(
+        childrenAttribute: String,
+        prefetching: [String] = [],
+        label: String,
+        maxTraversalComplexity: Int,
+        maxArrayCount: Int?,
+        fallback: @escaping (Accessibility.Element) throws -> [Accessibility.Element]
+    ) -> (sequence: AnySequence<Accessibility.Element>, hierarchy: Accessibility.HierarchyResult?) {
+        let onLimitReached: (Int, Int) -> Void = { complexity, queueCount in
+            logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
+        }
         if let hierarchy = try? copyHierarchy(
-            requesting: [kAXSelectedChildrenAttribute],
+            requesting: [childrenAttribute] + prefetching,
             options: Accessibility.HierarchyOptions(
-                arrayAttributes: [kAXSelectedChildrenAttribute],
+                arrayAttributes: [childrenAttribute],
                 maxArrayCount: maxArrayCount
             )
         ) {
-            return hierarchyBreadthFirstTraverse(
-                hierarchy: hierarchy,
-                childrenAttribute: cfAttr,
-                label: "selected children",
-                maxTraversalComplexity: maxTraversalComplexity
-            )
+            let cfAttr = childrenAttribute as CFString
+            let sequence = breadthFirstTraverse(
+                root: self,
+                maxTraversalComplexity: maxTraversalComplexity,
+                onLimitReached: onLimitReached
+            ) { hierarchy.snapshot(for: $0)?.entry(for: cfAttr)?.elementValues }
+            return (sequence, hierarchy)
         }
-        return recursiveTraversal(label: "selected children", maxTraversalComplexity: maxTraversalComplexity) {
-            try $0.selectedChildren()
-        }
-    }
-
-    private func hierarchyBreadthFirstTraverse(
-        hierarchy: Accessibility.HierarchyResult,
-        childrenAttribute: CFString,
-        label: String,
-        maxTraversalComplexity: Int
-    ) -> AnySequence<Accessibility.Element> {
-        breadthFirstTraverse(
+        let sequence = breadthFirstTraverse(
             root: self,
             maxTraversalComplexity: maxTraversalComplexity,
-            onLimitReached: { complexity, queueCount in
-                logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
-            }
-        ) { elt in
-            hierarchy.snapshot(for: elt)?.entry(for: childrenAttribute)?.elementValues
-        }
-    }
-
-    private func recursiveTraversal(
-        label: String,
-        maxTraversalComplexity: Int,
-        fetch: @escaping (Accessibility.Element) throws -> [Accessibility.Element]
-    ) -> AnySequence<Accessibility.Element> {
-        breadthFirstTraverse(
-            root: self,
-            maxTraversalComplexity: maxTraversalComplexity,
-            onLimitReached: { complexity, queueCount in
-                logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
-            }
+            onLimitReached: onLimitReached
         ) { elt in
             do {
-                return try fetch(elt)
+                return try fallback(elt)
             } catch {
                 if !isExpectedMissingAttribute(error) {
                     logAccessibilityError("Failed to fetch \(label) for \(elt): \(String(describing: error))")
@@ -158,38 +160,7 @@ public extension Accessibility.Element {
                 return nil
             }
         }
-    }
-
-    func recursivelyFindChild(
-        withID id: String,
-        maxArrayCount: Int? = nil
-    ) -> Accessibility.Element? {
-        if let hierarchy = try? copyHierarchy(
-            requesting: [kAXChildrenAttribute, kAXIdentifierAttribute],
-            options: Accessibility.HierarchyOptions(
-                arrayAttributes: [kAXChildrenAttribute],
-                maxArrayCount: maxArrayCount
-            )
-        ) {
-            let cfChildren = kAXChildrenAttribute as CFString
-            let cfID = kAXIdentifierAttribute as CFString
-            let traversal = hierarchyBreadthFirstTraverse(
-                hierarchy: hierarchy,
-                childrenAttribute: cfChildren,
-                label: "children",
-                maxTraversalComplexity: 3_600
-            )
-            for element in traversal {
-                if hierarchy.snapshot(for: element)?.entry(for: cfID)?.stringValue == id {
-                    return element
-                }
-            }
-            return nil
-        }
-
-        return recursiveChildren().lazy.first {
-            (try? $0.identifier()) == id
-        }
+        return (sequence, nil)
     }
 
     func setFrame(_ frame: CGRect) throws {

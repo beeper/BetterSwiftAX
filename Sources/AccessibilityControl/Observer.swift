@@ -238,13 +238,7 @@ extension Accessibility {
             line: UInt = #line,
             callback: @escaping Callback
         ) throws -> Token {
-            return try observe(
-                NSAccessibility.Notification(from: notification),
-                for: element,
-                file: file,
-                line: line,
-                callback: callback
-            )
+            try observe(cfNotification: notification.cfValue, for: element, file: file, line: line, callback: callback)
         }
 
         public func observe(
@@ -271,7 +265,16 @@ extension Accessibility {
             line: UInt = #line,
             callback: @escaping Callback
         ) throws -> Token {
-            let cfNotif = notification.rawValue as CFString
+            try observe(cfNotification: notification.rawValue as CFString, for: element, file: file, line: line, callback: callback)
+        }
+
+        private func observe(
+            cfNotification cfNotif: CFString,
+            for element: Element,
+            file: StaticString,
+            line: UInt,
+            callback: @escaping Callback
+        ) throws -> Token {
             let subscription = ObserverSubscription(
                 observer: self,
                 element: element,
