@@ -3,6 +3,13 @@ import AccessibilityControl
 import Foundation
 
 struct AXHierarchyBuilder {
+    private static let kRoleCF = kAXRoleAttribute as CFString
+    private static let kSubroleCF = kAXSubroleAttribute as CFString
+    private static let kTitleCF = kAXTitleAttribute as CFString
+    private static let kIdentifierCF = kAXIdentifierAttribute as CFString
+    private static let kValueCF = kAXValueAttribute as CFString
+    private static let kChildrenCF = kAXChildrenAttribute as CFString
+
     private static let requestedAttributes: [String] = [
         kAXRoleAttribute,
         kAXSubroleAttribute,
@@ -25,27 +32,30 @@ struct AXHierarchyBuilder {
             options: options
         )
 
-        let index = SnapshotIndex(snapshots: hierarchy.allSnapshots())
-
+        var ancestors = Set<Accessibility.Element>()
+        var nextID = 0
         return buildNode(
             element: rootElement,
             appName: application.name,
-            snapshotIndex: index,
-            ancestors: []
+            hierarchy: hierarchy,
+            ancestors: &ancestors,
+            nextID: &nextID
         )
     }
 
     private static func buildNode(
         element: Accessibility.Element,
         appName: String,
-        snapshotIndex: SnapshotIndex,
-        ancestors: Set<ElementIdentity>
+        hierarchy: Accessibility.HierarchyResult,
+        ancestors: inout Set<Accessibility.Element>,
+        nextID: inout Int
     ) -> AXHierarchyNode {
-        let identity = ElementIdentity(element)
+        nextID += 1
+        let nodeID = "\(CFHash(element.raw)):\(nextID)"
 
-        if ancestors.contains(identity) {
+        if !ancestors.insert(element).inserted {
             return AXHierarchyNode(
-                id: identity.id,
+                id: nodeID,
                 role: "AXCycle",
                 subrole: nil,
                 title: nil,
@@ -57,29 +67,32 @@ struct AXHierarchyBuilder {
                 element: nil
             )
         }
+        defer { ancestors.remove(element) }
 
-        let snapshot = snapshotIndex.snapshot(for: element)
-        let role = snapshot?.entry(for: kAXRoleAttribute)?.stringValue ?? "AXUnknown"
-        let subrole = snapshot?.entry(for: kAXSubroleAttribute)?.stringValue
-        let title = snapshot?.entry(for: kAXTitleAttribute)?.stringValue ?? (role == kAXApplicationRole ? appName : nil)
-        let identifier = snapshot?.entry(for: kAXIdentifierAttribute)?.stringValue
-        let valueDescription = stringify(snapshot?.entry(for: kAXValueAttribute)?.value)
+        let snapshot = hierarchy.snapshot(for: element)
+        let role = snapshot?.entry(for: kRoleCF)?.stringValue ?? "AXUnknown"
+        let subrole = snapshot?.entry(for: kSubroleCF)?.stringValue
+        let title = snapshot?.entry(for: kTitleCF)?.stringValue ?? (role == kAXApplicationRole ? appName : nil)
+        let identifier = snapshot?.entry(for: kIdentifierCF)?.stringValue
+        let valueDescription = stringify(snapshot?.entry(for: kValueCF)?.value)
 
-        var nextAncestors = ancestors
-        nextAncestors.insert(identity)
-
-        let childElements = snapshot?.entry(for: kAXChildrenAttribute)?.elementValues ?? []
-        let children = childElements.map {
-            buildNode(
-                element: $0,
-                appName: appName,
-                snapshotIndex: snapshotIndex,
-                ancestors: nextAncestors
+        let childElements = snapshot?.entry(for: kChildrenCF)?.elementValues ?? []
+        var children: [AXHierarchyNode] = []
+        children.reserveCapacity(childElements.count)
+        for child in childElements {
+            children.append(
+                buildNode(
+                    element: child,
+                    appName: appName,
+                    hierarchy: hierarchy,
+                    ancestors: &ancestors,
+                    nextID: &nextID
+                )
             )
         }
 
         return AXHierarchyNode(
-            id: identity.id,
+            id: nodeID,
             role: role,
             subrole: subrole,
             title: title,
@@ -109,43 +122,5 @@ struct AXHierarchyBuilder {
         }
 
         return String(describing: value)
-    }
-}
-
-private struct SnapshotIndex {
-    private let snapshots: [(element: Accessibility.Element, snapshot: Accessibility.HierarchyResult.ElementSnapshot)]
-    private let buckets: [Int: [Int]]
-
-    init(snapshots: [(element: Accessibility.Element, snapshot: Accessibility.HierarchyResult.ElementSnapshot)]) {
-        self.snapshots = snapshots
-
-        var buckets: [Int: [Int]] = [:]
-        for (index, entry) in snapshots.enumerated() {
-            let hash = Int(CFHash(entry.element.raw))
-            buckets[hash, default: []].append(index)
-        }
-        self.buckets = buckets
-    }
-
-    func snapshot(for element: Accessibility.Element) -> Accessibility.HierarchyResult.ElementSnapshot? {
-        let hash = Int(CFHash(element.raw))
-        guard let indexes = buckets[hash] else { return nil }
-
-        for index in indexes where snapshots[index].element == element {
-            return snapshots[index].snapshot
-        }
-
-        return nil
-    }
-}
-
-private struct ElementIdentity: Hashable {
-    let id: String
-
-    init(_ element: Accessibility.Element) {
-        let pid = (try? element.pid()) ?? 0
-        let hash = CFHash(element.raw)
-        let rawDescription = String(describing: element.raw)
-        id = "\(pid):\(hash):\(rawDescription)"
     }
 }
