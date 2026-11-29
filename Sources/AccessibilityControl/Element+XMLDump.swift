@@ -176,17 +176,44 @@ public struct XMLDumper {
         let supportedNames = (namesStatus == .success ? (rawNames as? [String]) : nil)
 
         var batchValues: [String: AnyObject]? = nil
+        var supportedRole = false
+        var supportedChildren = false
+        var supportedSections = false
         if let supportedNames {
-            let fetchSections = !shallow && includeSections
-            var namesToFetch = supportedNames.filter { name in
+            var namesToFetch: [String] = []
+            namesToFetch.reserveCapacity(supportedNames.count + 3)
+            for name in supportedNames {
                 switch name {
-                case kAXRoleAttribute: return false // always appended below
-                case kAXChildrenAttribute: return !shallow
-                case Self.sectionsName: return fetchSections || !excludedAttributes.contains(name)
-                default: return !excludedAttributes.contains(name)
+                case kAXRoleAttribute:
+                    supportedRole = true
+                    namesToFetch.append(name)
+                case kAXChildrenAttribute:
+                    supportedChildren = true
+                    if !shallow || !excludedAttributes.contains(name) {
+                        namesToFetch.append(name)
+                    }
+                case Self.sectionsName:
+                    supportedSections = true
+                    if (!shallow && includeSections) || !excludedAttributes.contains(name) {
+                        namesToFetch.append(name)
+                    }
+                default:
+                    if !excludedAttributes.contains(name) {
+                        namesToFetch.append(name)
+                    }
                 }
             }
-            namesToFetch.append(kAXRoleAttribute)
+            // Always request role, children, and sections in the same batch IPC even if an element
+            // omits them from AXUIElementCopyAttributeNames (e.g. AXSections is often unlisted).
+            if !supportedRole {
+                namesToFetch.append(kAXRoleAttribute)
+            }
+            if !shallow && !supportedChildren {
+                namesToFetch.append(kAXChildrenAttribute)
+            }
+            if !shallow && includeSections && !supportedSections {
+                namesToFetch.append(Self.sectionsName)
+            }
             batchValues = try? element.copyPresentAttributeValues(namesToFetch)
         }
 
@@ -207,11 +234,17 @@ public struct XMLDumper {
         }
 
         // Attributes that contain ui elements (as opposed to string/rect/etc.) are emitted
-        // as child XML elements instead of XML attributes.
+        // as child XML elements instead of XML attributes. Only emit attributes reported by
+        // supportedNames (not unlisted extras like AXSections that were piggybacked on the batch).
         var attributes = [String: Any]()
         if let batchValues {
             attributes.reserveCapacity(batchValues.count)
             for (name, value) in batchValues where !excludedAttributes.contains(name) {
+                if (name == kAXRoleAttribute && !supportedRole)
+                    || (name == kAXChildrenAttribute && !supportedChildren)
+                    || (name == Self.sectionsName && !supportedSections) {
+                    continue
+                }
                 attributes[name] = value
             }
         } else if let supportedNames {
