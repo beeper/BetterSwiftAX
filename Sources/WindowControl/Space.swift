@@ -200,7 +200,10 @@ public class Space: Hashable {
     /// Whether a Space with this ID currently exists, including unknown/OS Spaces. Use it to
     /// confirm an `.unknown` ``kind(for:)``, which WindowServer also reports for deleted IDs.
     public static func exists(_ id: CGSSpaceID, for connection: GraphicsConnection = .main) throws -> Bool {
-        try list(.allOSSpaces, for: connection).contains { $0.raw == id }
+        guard let ids = CGSCopySpaces(connection.raw, ListOptions.allOSSpaces.raw)?.takeRetainedValue() as? [CGSSpaceID] else {
+            throw Error.listFailed
+        }
+        return ids.contains(id)
     }
 
     deinit {
