@@ -68,4 +68,23 @@ struct XMLDumpTests {
         #expect(parse("Name:Two\nlines\nTarget:0x0\nSelector:(null)") == nil)
         #expect(parse("Name:Pin\nSelector:(null)\nTarget:0x0") == nil)
     }
+
+    @Test func retryBudgetGivesUpOnlyOnNamesThatNeverSucceed() {
+        let budget = Accessibility.DroppedAttributeRetryBudget(giveUpAfter: 2)
+        #expect(budget.shouldRetry("AXSubrole"))
+        budget.record("AXSubrole", succeeded: false)
+        #expect(budget.shouldRetry("AXSubrole"))
+        budget.record("AXSubrole", succeeded: false)
+        #expect(!budget.shouldRetry("AXSubrole"))
+
+        // One success keeps a name retried no matter how many failures follow.
+        budget.record("AXCustomRotors", succeeded: true)
+        for _ in 0..<10 { budget.record("AXCustomRotors", succeeded: false) }
+        #expect(budget.shouldRetry("AXCustomRotors"))
+    }
+
+    @Test func customActionNamesMayContainUserContent() {
+        #expect(!Accessibility.Action.Name("AXPress").mayContainUserContent)
+        #expect(Accessibility.Action.Name("Name:Pin\nTarget:0x0\nSelector:(null)").mayContainUserContent)
+    }
 }

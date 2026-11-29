@@ -14,6 +14,10 @@ extension Accessibility {
                 self.value = cfString as String
                 self.cfValue = cfString
             }
+
+            /// Standard actions are named `AX…`; anything else is app-defined (e.g. AppKit custom
+            /// actions, whose names embed user-visible text) and may contain user content.
+            public var mayContainUserContent: Bool { !value.hasPrefix("AX") }
         }
 
         public let element: Element
@@ -24,18 +28,17 @@ extension Accessibility {
             self.name = name
         }
 
+        /// The action's description. For AppKit custom actions it is read from the name (see
+        /// `appKitCustomActionDescription`) without an IPC, so it is not checked against the element.
         public var description: String {
+            if let custom = Self.appKitCustomActionDescription(name.value) {
+                return custom
+            }
             var description: CFString?
             guard (try? check(AXUIElementCopyActionDescription(element.raw, name.cfValue, &description))) != nil,
                   let ret = description as String?
             else { return "[invalid action] \(element.raw): \(name.value)" }
             return ret
-        }
-
-        /// `description`, but read from the action name for AppKit custom actions, skipping an IPC.
-        /// For dumps only: unlike `description`, it does not report an invalid element.
-        internal var dumpDescription: String {
-            Self.appKitCustomActionDescription(name.value) ?? description
         }
 
         /// AppKit exposes each `NSAccessibilityCustomAction` as an action named
