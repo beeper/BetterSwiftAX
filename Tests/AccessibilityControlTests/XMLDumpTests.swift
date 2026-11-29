@@ -56,4 +56,16 @@ struct XMLDumpTests {
         try Accessibility.Element.systemWide.dumpXML(to: &output, maxDepth: 0)
         #expect(output.contains("reached max depth (0 >= 0)"))
     }
+
+    @Test func readsAppKitCustomActionDescriptionFromName() {
+        let parse = Accessibility.Action.appKitCustomActionDescription
+        #expect(parse("Name:Pin\nTarget:0x600000c1e2c0\nSelector:(null)") == "Pin")
+        #expect(parse("Name:\nTarget:0x0\nSelector:(null)") == "")
+        #expect(parse("Name:Has: colons\nTarget:0x0\nSelector:performAction:") == "Has: colons")
+        // Anything else takes the IPC path.
+        #expect(parse("AXPress") == nil)
+        #expect(parse("Name:Pin") == nil)
+        #expect(parse("Name:Two\nlines\nTarget:0x0\nSelector:(null)") == nil)
+        #expect(parse("Name:Pin\nSelector:(null)\nTarget:0x0") == nil)
+    }
 }
