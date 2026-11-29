@@ -73,72 +73,68 @@ public extension Accessibility.Element {
 
     // - breadth-first, seems faster than dfs
     // - default max complexity to 3,600; if i dump the complexity of the Messages app right now i get ~360. x10 that, should be plenty
-    // - uses single-IPC `copyHierarchy` when available, falling back to per-element BFS IPC
-    func recursiveChildren(
-        maxTraversalComplexity: Int = 3_600,
-        maxArrayCount: Int? = nil
-    ) -> AnySequence<Accessibility.Element> {
-        traversal(
-            childrenAttribute: kAXChildrenAttribute,
-            label: "children",
-            maxTraversalComplexity: maxTraversalComplexity,
-            maxArrayCount: maxArrayCount
-        ) { try $0.children() }.sequence
+    // - kept lazy (per-element IPC) so early-exiting callers don't pay upfront AXUIElementCopyHierarchy serialization cost
+    func recursiveChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
+        recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
     }
 
-    func recursiveSelectedChildren(
-        maxTraversalComplexity: Int = 3_600,
-        maxArrayCount: Int? = nil
-    ) -> AnySequence<Accessibility.Element> {
-        traversal(
-            childrenAttribute: kAXSelectedChildrenAttribute,
-            label: "selected children",
-            maxTraversalComplexity: maxTraversalComplexity,
-            maxArrayCount: maxArrayCount
-        ) { try $0.selectedChildren() }.sequence
+    func recursiveSelectedChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
+        recursiveTraversal(label: "selected children", maxTraversalComplexity: maxTraversalComplexity) {
+            try $0.selectedChildren()
+        }
     }
 
+    /// Breadth-first search for the first descendant with `identifier == id`.
+    /// Batches `AXChildren` and `AXIdentifier` into a single `AXUIElementCopyMultipleAttributeValues`
+    /// IPC per visited element while remaining lazy so matches stop immediately.
     func recursivelyFindChild(
         withID id: String,
-        maxTraversalComplexity: Int = 3_600,
-        maxArrayCount: Int? = nil
+        maxTraversalComplexity: Int = 3_600
     ) -> Accessibility.Element? {
-        let (sequence, hierarchy) = traversal(
-            childrenAttribute: kAXChildrenAttribute,
-            prefetching: [kAXIdentifierAttribute],
-            label: "children",
+        var matched: Accessibility.Element?
+        let seq = breadthFirstTraverse(
+            root: self,
             maxTraversalComplexity: maxTraversalComplexity,
-            maxArrayCount: maxArrayCount
-        ) { try $0.children() }
-        guard let hierarchy else {
-            return sequence.first { (try? $0.identifier()) == id }
-        }
-        let cfID = kAXIdentifierAttribute as CFString
-        return sequence.first { elt in
-            if let snap = hierarchy.snapshot(for: elt), !snap.isIncomplete {
-                return snap.entry(for: cfID)?.stringValue == id
+            onLimitReached: { complexity, queueCount in
+                logAccessibilityError("Recursive children traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
             }
-            return (try? elt.identifier()) == id
+        ) { elt in
+            if let (children, identifier) = try? elt.fetchOptional(\.children, \.identifier) {
+                if identifier == id {
+                    matched = elt
+                    return nil
+                }
+                return children
+            }
+            // Fallback if AXUIElementCopyMultipleAttributeValues fails on this element.
+            if (try? elt.identifier()) == id {
+                matched = elt
+                return nil
+            }
+            return try? elt.children()
         }
+        for _ in seq {
+            if let matched {
+                return matched
+            }
+        }
+        return nil
     }
 
-    /// Breadth-first traversal over `childrenAttribute`, backed by a single `copyHierarchy` IPC when
-    /// available (also prefetching `prefetching` attributes, returned via the hierarchy), otherwise
-    /// falling back to one `fallback` IPC per element.
-    private func traversal(
-        childrenAttribute: String,
-        prefetching: [String] = [],
+    private func recursiveTraversal(
         label: String,
         maxTraversalComplexity: Int,
-        maxArrayCount: Int?,
-        fallback: @escaping (Accessibility.Element) throws -> [Accessibility.Element]
-    ) -> (sequence: AnySequence<Accessibility.Element>, hierarchy: Accessibility.HierarchyResult?) {
-        let onLimitReached: (Int, Int) -> Void = { complexity, queueCount in
-            logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
-        }
-        let fetchFallback: (Accessibility.Element) -> [Accessibility.Element]? = { elt in
+        fetch: @escaping (Accessibility.Element) throws -> [Accessibility.Element]
+    ) -> AnySequence<Accessibility.Element> {
+        breadthFirstTraverse(
+            root: self,
+            maxTraversalComplexity: maxTraversalComplexity,
+            onLimitReached: { complexity, queueCount in
+                logAccessibilityError("Recursive \(label) traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
+            }
+        ) { elt in
             do {
-                return try fallback(elt)
+                return try fetch(elt)
             } catch {
                 if !isExpectedMissingAttribute(error) {
                     logAccessibilityError("Failed to fetch \(label) for \(elt): \(String(describing: error))")
@@ -146,33 +142,6 @@ public extension Accessibility.Element {
                 return nil
             }
         }
-        if let hierarchy = try? copyHierarchy(
-            requesting: [childrenAttribute] + prefetching,
-            options: Accessibility.HierarchyOptions(
-                arrayAttributes: [childrenAttribute],
-                maxArrayCount: maxArrayCount
-            )
-        ), let rootSnapshot = hierarchy.snapshot(for: self), !rootSnapshot.isIncomplete {
-            let cfAttr = childrenAttribute as CFString
-            let sequence = breadthFirstTraverse(
-                root: self,
-                maxTraversalComplexity: maxTraversalComplexity,
-                onLimitReached: onLimitReached
-            ) { elt in
-                guard let snap = hierarchy.snapshot(for: elt), !snap.isIncomplete else {
-                    return fetchFallback(elt)
-                }
-                return snap.entry(for: cfAttr)?.elementValues
-            }
-            return (sequence, hierarchy)
-        }
-        let sequence = breadthFirstTraverse(
-            root: self,
-            maxTraversalComplexity: maxTraversalComplexity,
-            onLimitReached: onLimitReached,
-            childrenOf: fetchFallback
-        )
-        return (sequence, nil)
     }
 
     func setFrame(_ frame: CGRect) throws {
