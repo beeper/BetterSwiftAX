@@ -304,14 +304,9 @@ extension Accessibility.Element {
         line: UInt = #line,
         callback: @escaping Accessibility.Observer.Callback
     ) throws -> Accessibility.Observer.Token {
-        try observe(
-            NSAccessibility.Notification(from: notification),
-            on: runLoop,
-            mode: mode,
-            file: file,
-            line: line,
-            callback: callback
-        )
+        try ObserverPool.shared
+            .observer(pid: pid(file: file, line: line), on: runLoop, mode: mode, file: file, line: line)
+            .observe(notification, for: self, file: file, line: line, callback: callback)
     }
 
     public func observe(
