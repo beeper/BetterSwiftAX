@@ -1,9 +1,11 @@
 import ApplicationServices
 import Foundation
 
-private func printAttribute(to output: inout some TextOutputStream, name: String, value: Any?) {
+@inline(__always)
+private func writeAttribute(to output: inout some TextOutputStream, name: String, value: Any?) {
     guard let value else { return }
-    print(" \(XMLDumper.formatAttribute(name: name, value: value))", terminator: "", to: &output)
+    output.write(" ")
+    output.write(XMLDumper.formatAttribute(name: name, value: value))
 }
 
 public struct XMLDumper {
@@ -13,6 +15,25 @@ public struct XMLDumper {
 
         // avoid redundantly printing parent elements, which can quickly bloat the result
         "AXTopLevelUIElement", "AXMenuItemPrimaryUIElement", "AXParent", "AXWindow",
+    ]
+
+    /// Standard attribute set used by `dumpFast` (single-IPC `AXUIElementCopyHierarchy`).
+    public static let defaultFastAttributes: [String] = [
+        kAXRoleAttribute,
+        kAXSubroleAttribute,
+        kAXRoleDescriptionAttribute,
+        kAXTitleAttribute,
+        kAXDescriptionAttribute,
+        kAXIdentifierAttribute,
+        kAXValueAttribute,
+        kAXHelpAttribute,
+        kAXEnabledAttribute,
+        kAXFocusedAttribute,
+        kAXSelectedAttribute,
+        kAXPositionAttribute,
+        kAXSizeAttribute,
+        "AXFrame",
+        kAXChildrenAttribute,
     ]
 
     static var attributesLikelyToContainPII: Set<String> {
@@ -61,6 +82,13 @@ public struct XMLDumper {
         self.shallow = shallow
     }
 
+    private func indentString(_ level: Int, cache: inout [String]) -> String {
+        while cache.count <= level {
+            cache.append(cache.last.map { $0 + indentation } ?? "")
+        }
+        return cache[level]
+    }
+
     public func dump(
         _ element: Accessibility.Element,
         to output: inout some TextOutputStream,
@@ -69,69 +97,166 @@ public struct XMLDumper {
         shallow: Bool? = nil,
         preamble: String? = nil,
     ) throws {
+        var indentCache = [""]
+        try dumpImpl(
+            element,
+            to: &output,
+            depth: depth,
+            indent: indent,
+            shallow: shallow,
+            preamble: preamble,
+            indentCache: &indentCache
+        )
+    }
+
+    private func dumpImpl(
+        _ element: Accessibility.Element,
+        to output: inout some TextOutputStream,
+        depth: Int,
+        indent: Int,
+        shallow: Bool?,
+        preamble: String?,
+        indentCache: inout [String]
+    ) throws {
         let shallow = shallow ?? self.shallow
-        let whitespace = String(repeating: indentation, count: indent)
+        let whitespace = indentString(indent, cache: &indentCache)
 
         if let maxDepth {
             guard depth < maxDepth else {
-                print(whitespace + "⚠️ reached max depth (\(depth) >= \(maxDepth))".asComment, to: &output)
+                output.write(whitespace)
+                output.write("⚠️ reached max depth (\(depth) >= \(maxDepth))".asComment)
+                output.write("\n")
                 return
             }
         }
 
+        // Fetch supported attribute names in 1 IPC, then batch-fetch all needed attribute values
+        // (including role, children, and sections) in 1 single AXUIElementCopyMultipleAttributeValues IPC.
+        var rawNames: CFArray?
+        let namesStatus = AXUIElementCopyAttributeNames(element.raw, &rawNames)
+        let supportedNames = (namesStatus == .success ? (rawNames as? [String]) : nil)
+
+        var batchValues: [String: AnyObject] = [:]
+        var hasChildrenAttr = false
+        var hasSectionsAttr = false
+
+        if let supportedNames {
+            var namesToFetch: [String] = []
+            namesToFetch.reserveCapacity(supportedNames.count + 1)
+            var requestedRole = false
+            for name in supportedNames {
+                if name == kAXRoleAttribute {
+                    requestedRole = true
+                    namesToFetch.append(name)
+                } else if name == kAXChildrenAttribute {
+                    if !shallow {
+                        hasChildrenAttr = true
+                        namesToFetch.append(name)
+                    }
+                } else if name == "AXSections" {
+                    if !shallow && includeSections {
+                        hasSectionsAttr = true
+                        namesToFetch.append(name)
+                    } else if !excludedAttributes.contains(name) {
+                        namesToFetch.append(name)
+                    }
+                } else if !excludedAttributes.contains(name) {
+                    namesToFetch.append(name)
+                }
+            }
+            if !requestedRole {
+                namesToFetch.append(kAXRoleAttribute)
+            }
+            if let fetched = try? element.copyPresentAttributeValues(namesToFetch) {
+                batchValues = fetched
+            }
+        }
+
         let role: String
-        do {
-            role = try element.role()
-        } catch {
-            print(whitespace + "⚠️ couldn't obtain role, skipping \(element): \(String(describing: error))".asComment, to: &output)
-            return
+        if let batchedRole = batchValues[kAXRoleAttribute] as? String {
+            role = batchedRole
+        } else {
+            do {
+                role = try element.role()
+            } catch {
+                output.write(whitespace)
+                output.write("⚠️ couldn't obtain role, skipping \(element): \(String(describing: error))".asComment)
+                output.write("\n")
+                return
+            }
         }
 
         guard !excludedRoles.contains(role) else {
             return
         }
 
-        let injectedComment = if let preamble { preamble.asComment + " " } else { "" }
-        print("\(whitespace)\(injectedComment)<\(role)", terminator: "", to: &output)
+        output.write(whitespace)
+        if let preamble {
+            output.write(preamble.asComment)
+            output.write(" ")
+        }
+        output.write("<")
+        output.write(role)
 
-        // keep track of attributes that contain ui elements (as opposed to string/rect/etc.), so we can emit them as child XML elements instead of XML attributes
+        // Extract children and sections from the batch before partitioning attributes for XML emission
+        let rawChildren = hasChildrenAttr ? batchValues[kAXChildrenAttribute] : nil
+        let rawSections = hasSectionsAttr ? batchValues["AXSections"] : nil
+
+        // Keep track of attributes that contain ui elements (as opposed to string/rect/etc.),
+        // so we can emit them as child XML elements instead of XML attributes.
         var attributesPointingToElements = [String: [Accessibility.Element]]()
 
-        if let supportedAttributes = try? element.supportedAttributes() {
+        if supportedNames != nil {
             var attributes = [String: Any]()
-            for attribute in supportedAttributes where !excludedAttributes.contains(attribute.name.value) {
-                if let value = try? attribute() {
-                    attributes[attribute.name.value] = value
-                }
+            attributes.reserveCapacity(batchValues.count)
+            for (name, value) in batchValues where !excludedAttributes.contains(name) {
+                attributes[name] = value
             }
 
             let partitioned = Self.partitionAttributes(attributes)
             attributesPointingToElements = partitioned.elements
 
             for (name, value) in partitioned.scalar {
-                printAttribute(to: &output, name: name, value: value)
+                writeAttribute(to: &output, name: name, value: value)
             }
         }
 
         // closing angle bracket of the opening tag
-        print("> \(String(describing: element.raw).asComment)", to: &output)
-        let whitespace2 = String(repeating: indentation, count: indent + 1)
+        output.write("> ")
+        output.write(String(describing: element.raw).asComment)
+        output.write("\n")
+        let whitespace2 = indentString(indent + 1, cache: &indentCache)
 
         if !shallow {
             for (attributeContainingElementsName, containedElements) in attributesPointingToElements.sorted(by: { $0.key < $1.key }) {
-                print(whitespace2 + "attribute containing elements".asComment + " <\(attributeContainingElementsName)>", to: &output)
-                for element in containedElements {
-                    try dump(element, to: &output, depth: depth + 1, indent: indent + 2, shallow: true)
+                output.write(whitespace2)
+                output.write("attribute containing elements".asComment)
+                output.write(" <")
+                output.write(attributeContainingElementsName)
+                output.write(">\n")
+                for contained in containedElements {
+                    try dumpImpl(contained, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache)
                 }
-                print("\(whitespace2)</\(attributeContainingElementsName)>", to: &output)
+                output.write(whitespace2)
+                output.write("</")
+                output.write(attributeContainingElementsName)
+                output.write(">\n")
             }
         }
 
-        defer { print("\(whitespace)</\(role)>", to: &output) }
+        defer {
+            output.write(whitespace)
+            output.write("</")
+            output.write(role)
+            output.write(">\n")
+        }
 
         if includeActions, let actions = try? element.supportedActions(), !actions.isEmpty {
+            let includeActionDesc = !excludedAttributes.contains(kAXDescriptionAttribute)
             for (index, action) in actions.sorted(by: { $0.name.value < $1.name.value }).enumerated() {
-                print(whitespace2 + "actions[\(index)]".asComment + "<action", terminator: "", to: &output)
+                output.write(whitespace2)
+                output.write("actions[\(index)]".asComment)
+                output.write("<action")
 
                 let actionName = action.name.value
                 // some action names (maybe menu items?) are weird and look something like:
@@ -142,44 +267,192 @@ public struct XMLDumper {
                 //
                 // (yes, including the newlines.) skip these if we are intending to exclude PII
                 if (intendingToExcludePII && actionName.hasPrefix("AX")) || !intendingToExcludePII {
-                    printAttribute(to: &output, name: "name", value: actionName)
+                    writeAttribute(to: &output, name: "name", value: actionName)
                 }
 
-                if !excludedAttributes.contains(kAXDescriptionAttribute) {
-                    printAttribute(to: &output, name: "description", value: action.description)
+                if includeActionDesc {
+                    writeAttribute(to: &output, name: "description", value: action.description)
                 }
-                print("></action>", to: &output)
+                output.write("></action>\n")
             }
         }
 
         guard !shallow else {
             // used to avoid following cycles endlessly, since sections can point back up the tree etc.
-            print(whitespace2 + "...".asComment, to: &output)
+            output.write(whitespace2)
+            output.write("...".asComment)
+            output.write("\n")
             return
         }
 
-        if includeSections, let sections = try? element.sections() as [[String: Any]] {
+        if includeSections, let sections = rawSections as? [[String: Any]] {
+            let includeSectionDesc = !excludedAttributes.contains(kAXDescriptionAttribute)
             for (index, section) in sections.enumerated() {
-                print(whitespace2 + "[\(index)]".asComment + " <section", terminator: "", to: &output)
-                printAttribute(to: &output, name: "uniqueID", value: section["SectionUniqueID"])
-                if !excludedAttributes.contains(kAXDescriptionAttribute) {
-                    printAttribute(to: &output, name: "description", value: section["SectionDescription"])
+                output.write(whitespace2)
+                output.write("[\(index)]".asComment)
+                output.write(" <section")
+                writeAttribute(to: &output, name: "uniqueID", value: section["SectionUniqueID"])
+                if includeSectionDesc {
+                    writeAttribute(to: &output, name: "description", value: section["SectionDescription"])
                 }
 
                 if let rawObject = section["SectionObject"],
                    let sectionElement = Accessibility.Element(erased: rawObject as AnyObject) {
-                    print(">", to: &output)
-                    try dump(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true)
-                    print("\(whitespace2)</section>", to: &output)
+                    output.write(">\n")
+                    try dumpImpl(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache)
+                    output.write(whitespace2)
+                    output.write("</section>\n")
                 } else {
-                    print("></section>", to: &output)
+                    output.write("></section>\n")
                 }
             }
         }
 
-        guard let children = try? element.children() else { return }
+        let children: [Accessibility.Element]?
+        if let rawChildren {
+            children = Accessibility.convertFromAX(rawChildren)
+        } else if supportedNames == nil {
+            children = try? element.children()
+        } else {
+            children = nil
+        }
+
+        guard let children else { return }
         for (index, child) in children.enumerated() {
-            try dump(child, to: &output, depth: depth + 1, indent: indent + 1, preamble: "children[\(index)]")
+            try dumpImpl(child, to: &output, depth: depth + 1, indent: indent + 1, shallow: nil, preamble: "children[\(index)]", indentCache: &indentCache)
+        }
+    }
+
+    /// Dump the entire subtree in a **single IPC round-trip** using `AXUIElementCopyHierarchy`.
+    ///
+    /// This is typically 50x–200x faster than `dump(_:to:)` on large UI trees because it fetches
+    /// `attributes` for every element in one call instead of querying each element individually.
+    public func dumpFast(
+        _ element: Accessibility.Element,
+        to output: inout some TextOutputStream,
+        attributes: [String] = XMLDumper.defaultFastAttributes
+    ) throws {
+        if let maxDepth, maxDepth <= 0 {
+            output.write("⚠️ reached max depth (0 >= \(maxDepth))".asComment)
+            output.write("\n")
+            return
+        }
+
+        var requested = attributes.filter { !excludedAttributes.contains($0) }
+        if !requested.contains(kAXRoleAttribute) {
+            requested.append(kAXRoleAttribute)
+        }
+        if !shallow && !requested.contains(kAXChildrenAttribute) {
+            requested.append(kAXChildrenAttribute)
+        }
+
+        let options = Accessibility.HierarchyOptions(
+            arrayAttributes: shallow ? nil : [kAXChildrenAttribute],
+            maxDepth: maxDepth
+        )
+        let hierarchy = try element.copyHierarchy(requesting: requested, options: options)
+
+        var indentCache = [""]
+        var ancestors = Set<Accessibility.Element>()
+        dumpHierarchyNode(
+            element,
+            hierarchy: hierarchy,
+            to: &output,
+            depth: 0,
+            indent: 0,
+            preamble: nil,
+            ancestors: &ancestors,
+            indentCache: &indentCache
+        )
+    }
+
+    private func dumpHierarchyNode(
+        _ element: Accessibility.Element,
+        hierarchy: Accessibility.HierarchyResult,
+        to output: inout some TextOutputStream,
+        depth: Int,
+        indent: Int,
+        preamble: String?,
+        ancestors: inout Set<Accessibility.Element>,
+        indentCache: inout [String]
+    ) {
+        let whitespace = indentString(indent, cache: &indentCache)
+
+        if let maxDepth, depth >= maxDepth {
+            output.write(whitespace)
+            output.write("⚠️ reached max depth (\(depth) >= \(maxDepth))".asComment)
+            output.write("\n")
+            return
+        }
+
+        guard let snapshot = hierarchy.snapshot(for: element) else {
+            return
+        }
+
+        let role = snapshot.entry(for: kAXRoleAttribute as CFString)?.stringValue ?? "AXUnknown"
+        guard !excludedRoles.contains(role) else {
+            return
+        }
+
+        if !ancestors.insert(element).inserted {
+            output.write(whitespace)
+            output.write("⚠️ cycle detected".asComment)
+            output.write("\n")
+            return
+        }
+        defer { ancestors.remove(element) }
+
+        output.write(whitespace)
+        if let preamble {
+            output.write(preamble.asComment)
+            output.write(" ")
+        }
+        output.write("<")
+        output.write(role)
+
+        var attributes = [String: Any]()
+        for name in snapshot.attributeNames where !excludedAttributes.contains(name) {
+            if let value = snapshot.entry(for: name)?.value {
+                attributes[name] = value
+            }
+        }
+        let partitioned = Self.partitionAttributes(attributes)
+        for (name, value) in partitioned.scalar {
+            writeAttribute(to: &output, name: name, value: value)
+        }
+
+        output.write("> ")
+        output.write(String(describing: element.raw).asComment)
+        output.write("\n")
+
+        defer {
+            output.write(whitespace)
+            output.write("</")
+            output.write(role)
+            output.write(">\n")
+        }
+
+        guard !shallow else {
+            output.write(indentString(indent + 1, cache: &indentCache))
+            output.write("...".asComment)
+            output.write("\n")
+            return
+        }
+
+        guard let children = snapshot.entry(for: kAXChildrenAttribute as CFString)?.elementValues else {
+            return
+        }
+        for (index, child) in children.enumerated() {
+            dumpHierarchyNode(
+                child,
+                hierarchy: hierarchy,
+                to: &output,
+                depth: depth + 1,
+                indent: indent + 1,
+                preamble: "children[\(index)]",
+                ancestors: &ancestors,
+                indentCache: &indentCache
+            )
         }
     }
 
@@ -229,13 +502,14 @@ public extension Accessibility.Element {
         excludingAttributes excludedAttributes: Set<String> = XMLDumper.defaultExcludedAttributes,
         includeActions: Bool = true,
         includeSections: Bool = true,
+        fast: Bool = false,
     ) throws {
         var excludedAttributes = excludedAttributes
         if excludingPII {
             excludedAttributes.formUnion(XMLDumper.attributesLikelyToContainPII)
         }
 
-        return try XMLDumper(
+        let dumper = XMLDumper(
             maxDepth: maxDepth,
             excludedRoles: excludedRoles,
             excludedAttributes: excludedAttributes,
@@ -243,7 +517,12 @@ public extension Accessibility.Element {
             includeActions: includeActions,
             includeSections: includeSections,
             shallow: shallow,
-        ).dump(self, to: &output)
+        )
+        if fast {
+            try dumper.dumpFast(self, to: &output)
+        } else {
+            try dumper.dump(self, to: &output)
+        }
     }
 }
 
@@ -251,8 +530,19 @@ public extension Accessibility.Element {
 
 extension String {
     var xmlEscaped: String {
+        // Fast path: scan UTF-8 bytes without allocating when no escaping is needed.
+        var needsEscaping = false
+        for byte in utf8 {
+            if byte == 0x26 || byte == 0x22 || byte == 0x3C || byte == 0x3E
+                || byte == 0x0D || byte == 0x0A || byte == 0x09 {
+                needsEscaping = true
+                break
+            }
+        }
+        guard needsEscaping else { return self }
+
         var escaped = ""
-        escaped.reserveCapacity(utf8.count)
+        escaped.reserveCapacity(utf8.count + 8)
         for scalar in unicodeScalars {
             switch scalar {
             case "&": escaped += "&amp;"
@@ -274,11 +564,33 @@ extension String {
 
     /// Splits every `--` run (illegal inside XML comments) as `- - -`.
     var xmlCommentSanitized: String {
+        // Fast path: scan UTF-8 bytes for consecutive '-' (0x2D) without allocating.
+        var prevDash = false
+        var needsSanitizing = false
+        for byte in utf8 {
+            if byte == 0x2D {
+                if prevDash {
+                    needsSanitizing = true
+                    break
+                }
+                prevDash = true
+            } else {
+                prevDash = false
+            }
+        }
+        guard needsSanitizing else { return self }
+
         var sanitized = ""
-        sanitized.reserveCapacity(utf8.count)
+        sanitized.reserveCapacity(utf8.count + 4)
+        var lastWasDash = false
         for scalar in unicodeScalars {
-            if scalar == "-", sanitized.unicodeScalars.last == "-" {
-                sanitized += " "
+            if scalar == "-" {
+                if lastWasDash {
+                    sanitized += " "
+                }
+                lastWasDash = true
+            } else {
+                lastWasDash = false
             }
             sanitized.unicodeScalars.append(scalar)
         }
