@@ -215,6 +215,25 @@ public struct XMLDumper {
                 namesToFetch.append(Self.sectionsName)
             }
             batchValues = try? element.copyPresentAttributeValues(namesToFetch)
+            // Some apps (e.g. Messages) answer the batch with noValue for attributes that a single
+            // AXUIElementCopyAttributeValue returns fine (AXCustomRotors, text ranges), so retry
+            // listed names that the batch dropped, one IPC each.
+            if batchValues != nil {
+                func isListed(_ name: String) -> Bool {
+                    switch name {
+                    case kAXRoleAttribute: return supportedRole
+                    case kAXChildrenAttribute: return supportedChildren
+                    case Self.sectionsName: return supportedSections
+                    default: return true
+                    }
+                }
+                for name in namesToFetch where batchValues![name] == nil && isListed(name) {
+                    var value: AnyObject?
+                    if AXUIElementCopyAttributeValue(element.raw, name as CFString, &value) == .success, let value {
+                        batchValues![name] = value
+                    }
+                }
+            }
         }
 
         let role: String
