@@ -72,6 +72,12 @@ extension AXTool {
         @Argument(help: "The bundle identifier of the app to target.")
         var bundleID = "com.apple.MobileSMS"
 
+        @Option(name: [.customShort("n"), .customLong("iterations")], help: "Number of timed iterations per benchmark (reports median, min, max).")
+        var iterations = 3
+
+        @Option(name: [.customShort("w"), .customLong("warmup")], help: "Number of warmup iterations before timing.")
+        var warmup = 1
+
         mutating func run() throws {
             guard Accessibility.isTrusted() else {
                 throw ValidationError("Process is not trusted for Accessibility (System Settings -> Privacy & Security -> Accessibility).")
@@ -79,26 +85,155 @@ extension AXTool {
             guard let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
                 throw ValidationError("Found no running applications with the bundle identifier \"\(bundleID)\".")
             }
-            let app = Accessibility.Element(pid: runningApp.processIdentifier)
+            let pid = runningApp.processIdentifier
+            let app = Accessibility.Element(pid: pid)
+            let iters = max(1, iterations)
+            let warmups = max(0, warmup)
 
-            func measure(_ label: String, _ block: () throws -> String) {
-                let start = CFAbsoluteTimeGetCurrent()
-                do {
-                    let detail = try block()
-                    let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
-                    print(String(format: "%-32s %8.2f ms  (%@)", (label as NSString).utf8String!, ms, detail))
-                } catch {
-                    let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
-                    print(String(format: "%-32s %8.2f ms  (error: %@)", (label as NSString).utf8String!, ms, String(describing: error)))
+            // Collect a sample of elements once up front for per-element & hit-search benchmarks
+            // (never prints any attribute values or identifiers).
+            let sampleElements = Array(app.recursiveChildren().prefix(50))
+            var midHitID: String?
+            if !sampleElements.isEmpty {
+                for elt in sampleElements.dropFirst(sampleElements.count / 2) {
+                    if let id = try? elt.identifier(), !id.isEmpty {
+                        midHitID = id
+                        break
+                    }
                 }
             }
 
+            print("Target: \(bundleID) (pid=\(pid), warmup=\(warmups), iterations=\(iters))")
+            print(String(format: "%-38s %10s %10s %10s  %@", "Benchmark", "Median", "Min", "Max", "Detail"))
+            print(String(repeating: "-", count: 88))
+
+            func measure(_ label: String, _ block: () throws -> String) {
+                for _ in 0..<warmups {
+                    _ = try? block()
+                }
+                var samples: [Double] = []
+                samples.reserveCapacity(iters)
+                var lastDetail = ""
+                var lastError: Error?
+                for _ in 0..<iters {
+                    let start = CFAbsoluteTimeGetCurrent()
+                    do {
+                        lastDetail = try block()
+                    } catch {
+                        lastError = error
+                    }
+                    samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+                }
+                samples.sort()
+                let median = samples[samples.count / 2]
+                let minVal = samples.first ?? 0
+                let maxVal = samples.last ?? 0
+                let detail = lastError.map { "error: \(String(describing: $0))" } ?? lastDetail
+                print(String(
+                    format: "%-38s %7.2f ms %7.2f ms %7.2f ms  (%@)",
+                    (label as NSString).utf8String!, median, minVal, maxVal, detail
+                ))
+            }
+
+            // 1. Single-element multi-attribute reads (A/B)
+            measure("5x single-attr IPC x \(sampleElements.count) elts") {
+                var hits = 0
+                for elt in sampleElements {
+                    if (try? elt.role()) != nil { hits += 1 }
+                    if (try? elt.subrole()) != nil { hits += 1 }
+                    if (try? elt.identifier()) != nil { hits += 1 }
+                    if (try? elt.position()) != nil { hits += 1 }
+                    if (try? elt.size()) != nil { hits += 1 }
+                }
+                return "\(hits) values"
+            }
+
+            measure("batched fetchOptional x \(sampleElements.count) elts") {
+                var hits = 0
+                for elt in sampleElements {
+                    if let (r, sr, pos, sz) = try? elt.fetchOptional(\.role, \.subrole, \.position, \.size) {
+                        if r != nil { hits += 1 }
+                        if sr != nil { hits += 1 }
+                        if pos != nil { hits += 1 }
+                        if sz != nil { hits += 1 }
+                    }
+                }
+                return "\(hits) values (4 attrs/IPC)"
+            }
+
+            if #available(macOS 14.0, *) {
+                measure("batched fetchManyOptional x \(sampleElements.count) elts") {
+                    var hits = 0
+                    for elt in sampleElements {
+                        if let (r, sr, id, pos, sz) = try? elt.fetchManyOptional(\.role, \.subrole, \.identifier, \.position, \.size) {
+                            if r != nil { hits += 1 }
+                            if sr != nil { hits += 1 }
+                            if id != nil { hits += 1 }
+                            if pos != nil { hits += 1 }
+                            if sz != nil { hits += 1 }
+                        }
+                    }
+                    return "\(hits) values (5 attrs/IPC)"
+                }
+            }
+
+            measure("dumpProperties() x \(sampleElements.count) elts") {
+                var attrCount = 0
+                for elt in sampleElements {
+                    attrCount += elt.dumpProperties().attributes.count
+                }
+                return "\(attrCount) attrs"
+            }
+
+            // 2. Hierarchy snapshots & local lookup speed
+            var cachedHierarchy: Accessibility.HierarchyResult?
             measure("copyHierarchy (standard attrs)") {
                 let res = try app.copyHierarchy(
                     requesting: XMLDumper.defaultFastAttributes,
                     options: .init(arrayAttributes: [kAXChildrenAttribute])
                 )
+                cachedHierarchy = res
                 return "\(res.elementCount) elements"
+            }
+
+            measure("copyHierarchy (maxArr=50, trunc)") {
+                let res = try app.copyHierarchy(
+                    requesting: XMLDumper.defaultFastAttributes,
+                    options: .init(arrayAttributes: [kAXChildrenAttribute], maxArrayCount: 50, truncateStrings: true)
+                )
+                return "\(res.elementCount) elements"
+            }
+
+            if let hierarchy = cachedHierarchy {
+                measure("HierarchyResult in-memory walk") {
+                    let cfRole = kAXRoleAttribute as CFString
+                    let cfChildren = kAXChildrenAttribute as CFString
+                    var visited = Set<Accessibility.Element>()
+                    var roles = 0
+                    func walk(_ elt: Accessibility.Element) {
+                        guard visited.insert(elt).inserted else { return }
+                        guard let snap = hierarchy.snapshot(for: elt) else { return }
+                        if snap.entry(for: cfRole)?.stringValue != nil { roles += 1 }
+                        for child in snap.entry(for: cfChildren)?.elementValues ?? [] {
+                            walk(child)
+                        }
+                    }
+                    walk(app)
+                    return "\(visited.count) nodes, \(roles) roles"
+                }
+            }
+
+            // 3. XML dumping
+            measure("dumpXML (full / batched IPC)") {
+                var sink = ""
+                try app.dumpXML(to: &sink, excludingPII: true, fast: false)
+                return "\(sink.utf8.count) bytes"
+            }
+
+            measure("dumpXML (full, no actions/sections)") {
+                var sink = ""
+                try app.dumpXML(to: &sink, excludingPII: true, includeActions: false, includeSections: false, fast: false)
+                return "\(sink.utf8.count) bytes"
             }
 
             measure("dumpXML (fast / 1 IPC)") {
@@ -107,21 +242,70 @@ extension AXTool {
                 return "\(sink.utf8.count) bytes"
             }
 
-            measure("dumpXML (full / batched IPC)") {
+            measure("dumpXML (fast, maxArr=50, trunc)") {
                 var sink = ""
-                try app.dumpXML(to: &sink, excludingPII: true, fast: false)
+                try app.dumpXML(to: &sink, excludingPII: true, fast: true, maxArrayCount: 50, truncateStrings: true)
                 return "\(sink.utf8.count) bytes"
             }
 
-            measure("recursiveChildren()") {
+            // 4. Tree traversal & search
+            measure("recursiveChildren() (full)") {
                 var count = 0
                 for _ in app.recursiveChildren() { count += 1 }
+                return "\(count) elements"
+            }
+
+            measure("recursiveChildren() (first 25)") {
+                var count = 0
+                for _ in app.recursiveChildren().prefix(25) { count += 1 }
                 return "\(count) elements"
             }
 
             measure("recursivelyFindChild (miss)") {
                 let found = app.recursivelyFindChild(withID: "__betterswiftax_bench_nonexistent__")
                 return found == nil ? "not found" : "found"
+            }
+
+            if let hitID = midHitID {
+                measure("recursivelyFindChild (mid-tree hit)") {
+                    let found = app.recursivelyFindChild(withID: hitID)
+                    return found != nil ? "found" : "not found"
+                }
+            }
+
+            measure("searchElements (AXButton, limit 20)") {
+                let found = try app.searchElements(
+                    matching: .init(searchKeys: ["AXButtonSearchKey"], resultsLimit: 20)
+                )
+                return "\(found.count) elements"
+            }
+
+            // 5. Observer setup/teardown (A/B) across distinct elements so the same (element, notification)
+            // isn't rejected with .notificationAlreadyRegistered on the pooled observer.
+            let observerTargets = Array(sampleElements.prefix(20))
+            measure("\(observerTargets.count)x unpooled AXObserver add+cancel") {
+                var tokens: [Accessibility.Observer.Token] = []
+                tokens.reserveCapacity(observerTargets.count)
+                for target in observerTargets {
+                    let obs = try Accessibility.Observer(pid: pid)
+                    if let tok = try? obs.observe(.uiElementDestroyed, for: target, callback: { _ in }) {
+                        tokens.append(tok)
+                    }
+                }
+                for tok in tokens { tok.cancel() }
+                return "\(tokens.count) tokens"
+            }
+
+            measure("\(observerTargets.count)x pooled element.observe+cancel") {
+                var tokens: [Accessibility.Observer.Token] = []
+                tokens.reserveCapacity(observerTargets.count)
+                for target in observerTargets {
+                    if let tok = try? target.observe(.uiElementDestroyed, callback: { _ in }) {
+                        tokens.append(tok)
+                    }
+                }
+                for tok in tokens { tok.cancel() }
+                return "\(tokens.count) tokens"
             }
         }
     }
