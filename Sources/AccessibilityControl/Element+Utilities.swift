@@ -99,19 +99,22 @@ public extension Accessibility.Element {
                 logAccessibilityError("Recursive children traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
             }
         ) { elt in
-            if let (children, identifier) = try? elt.fetchOptional(\.children, \.identifier) {
-                if identifier == id {
-                    matched = elt
-                    return nil
-                }
-                return children
+            let children: [Accessibility.Element]?
+            let identifier: String?
+            do {
+                (children, identifier) = try elt.fetchOptional(\.children, \.identifier)
+            } catch let error as AccessibilityError where error.code == .notImplemented || error.code == .failure {
+                // Fallback only when AXUIElementCopyMultipleAttributeValues itself is unsupported; a dead or
+                // hung element (.invalidUIElement / .cannotComplete) would just fail (or stall) twice more.
+                (children, identifier) = (try? elt.children(), try? elt.identifier())
+            } catch {
+                return nil
             }
-            // Fallback if AXUIElementCopyMultipleAttributeValues fails on this element.
-            if (try? elt.identifier()) == id {
+            if identifier == id {
                 matched = elt
                 return nil
             }
-            return try? elt.children()
+            return children
         }
         for _ in seq {
             if let matched {

@@ -71,9 +71,6 @@ private enum CachedSearchNames {
 }
 
 extension Accessibility.Names {
-    var elementsForSearchPredicate: ParameterizedAttributeName<CFDictionary, [Accessibility.Element]> {
-        CachedSearchNames.elementsForSearchPredicate
-    }
     var elementCountForSearchPredicate: ParameterizedAttributeName<CFDictionary, Int> {
         CachedSearchNames.elementCountForSearchPredicate
     }

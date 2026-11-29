@@ -97,16 +97,36 @@ extension Accessibility.Element {
     }
 
     /// Fetch multiple attributes in a single IPC round-trip, returning only attributes that succeeded.
+    ///
+    /// Some apps (e.g. Messages) answer the batch with `noValue` for attributes that a single
+    /// `AXUIElementCopyAttributeValue` returns fine (AXCustomRotors, text ranges), so names in
+    /// `attributeNames` that the batch reports as `noValue` are retried one IPC each.
+    /// `extraNames` ride along in the same batch but are never retried — use it for attributes
+    /// the element may not list (e.g. AXSections), where `noValue` is the expected answer.
     public func copyPresentAttributeValues(
         _ attributeNames: [String],
+        alsoFetching extraNames: [String] = [],
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [String: AnyObject] {
+        let allNames = extraNames.isEmpty ? attributeNames : attributeNames + extraNames
         var results: [String: AnyObject] = [:]
-        results.reserveCapacity(attributeNames.count)
-        try forEachAttributeValue(attributeNames, options: [], file: file, line: line) { index, result in
-            if case .success(let value) = result {
-                results[attributeNames[index]] = value
+        results.reserveCapacity(allNames.count)
+        var dropped: [String] = []
+        try forEachAttributeValue(allNames, options: [], file: file, line: line) { index, result in
+            switch result {
+            case .success(let value):
+                results[allNames[index]] = value
+            case .failure(let error) where error.code == .noValue && index < attributeNames.count:
+                dropped.append(allNames[index])
+            case .failure:
+                break
+            }
+        }
+        for name in dropped {
+            var value: AnyObject?
+            if AXUIElementCopyAttributeValue(raw, name as CFString, &value) == .success, let value {
+                results[name] = value
             }
         }
         return results

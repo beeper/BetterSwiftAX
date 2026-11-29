@@ -191,19 +191,20 @@ public class Space: Hashable {
         _ options: ListOptions,
         for connection: GraphicsConnection = .main
     ) throws -> [Space] {
+        try ids(options, for: connection).map { try Space(raw: $0).orThrow(Error.listFailed) }
+    }
+
+    private static func ids(_ options: ListOptions, for connection: GraphicsConnection) throws -> [CGSSpaceID] {
         // or read ~/Library/Preferences/com.apple.spaces.plist which is more descriptive
         guard let ids = CGSCopySpaces(connection.raw, options.raw)?.takeRetainedValue() as? [CGSSpaceID]
         else { throw Error.listFailed }
-        return try ids.map { try Space(raw: $0).orThrow(Error.listFailed) }
+        return ids
     }
 
     /// Whether a Space with this ID currently exists, including unknown/OS Spaces. Use it to
     /// confirm an `.unknown` ``kind(for:)``, which WindowServer also reports for deleted IDs.
     public static func exists(_ id: CGSSpaceID, for connection: GraphicsConnection = .main) throws -> Bool {
-        guard let ids = CGSCopySpaces(connection.raw, ListOptions.allOSSpaces.raw)?.takeRetainedValue() as? [CGSSpaceID] else {
-            throw Error.listFailed
-        }
-        return ids.contains(id)
+        try ids(.allOSSpaces, for: connection).contains(id)
     }
 
     deinit {
