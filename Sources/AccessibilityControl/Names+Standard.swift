@@ -5,79 +5,153 @@ import ApplicationServices
 // https://gist.github.com/p6p/24fbac5d12891fcfffa2b53761f4343e
 // https://developer.apple.com/documentation/applicationservices/axattributeconstants_h/miscellaneous_defines
 // https://github.com/tmandry/AXSwift/blob/main/Sources/Constants.swift
-public extension Accessibility.Names {
-    var rows: AttributeName<[Accessibility.Element]> { .init(kAXRowsAttribute) }
-    var children: AttributeName<[Accessibility.Element]> { .init(kAXChildrenAttribute) }
-    var childrenInNavigationOrder: AttributeName<[Accessibility.Element]> {
-        .init(NSAccessibility.Attribute.childrenInNavigationOrderAttribute.rawValue)
-    }
-    var selectedChildren: AttributeName<[Accessibility.Element]> { .init(kAXSelectedChildrenAttribute) }
-    var linkedElements: AttributeName<[Accessibility.Element]> { .init(kAXLinkedUIElementsAttribute) }
-    // ["SectionObject": <AXUIElement 0x60000387e160> {pid=16768}, "SectionUniqueID": 11266711619528580561, "SectionDescription": Messages]
-    var sections: AttributeName<[[String: CFTypeRef]]> { "AXSections" }
-    var parent: AttributeName<Accessibility.Element> { .init(kAXParentAttribute) }
-    var valueDescription: AttributeName<Any> { .init(kAXValueDescriptionAttribute) }
 
-    var isExpanded: AttributeName<Bool> { .init(kAXExpandedAttribute) }
-    var isHidden: AttributeName<Bool> { .init(kAXHiddenAttribute) }
+private enum CachedStandardNames {
+    typealias AttributeName<T> = Accessibility.Names.AttributeName<T>
+    typealias MutableAttributeName<T> = Accessibility.Names.MutableAttributeName<T>
+    typealias ActionName = Accessibility.Names.ActionName
 
-    // this wont work without the com.apple.private.accessibility.inspection entitlement
-    // https://stackoverflow.com/questions/45590888/how-to-get-the-objective-c-class-name-corresponding-to-an-axuielement
-    var className: AttributeName<String> { "AXClassName" }
+    static let rows = AttributeName<[Accessibility.Element]>(kAXRowsAttribute)
+    static let children = AttributeName<[Accessibility.Element]>(kAXChildrenAttribute)
+    static let childrenInNavigationOrder = AttributeName<[Accessibility.Element]>(
+        NSAccessibility.Attribute.childrenInNavigationOrderAttribute.rawValue
+    )
+    static let selectedChildren = AttributeName<[Accessibility.Element]>(kAXSelectedChildrenAttribute)
+    static let linkedElements = AttributeName<[Accessibility.Element]>(kAXLinkedUIElementsAttribute)
+    static let sections = AttributeName<[[String: CFTypeRef]]>("AXSections")
+    static let parent = AttributeName<Accessibility.Element>(kAXParentAttribute)
+    static let valueDescription = AttributeName<Any>(kAXValueDescriptionAttribute)
 
-    var value: MutableAttributeName<Any> { .init(kAXValueAttribute) }
-    var placeholderValue: AttributeName<String> { .init(kAXPlaceholderValueAttribute) }
+    static let isExpanded = AttributeName<Bool>(kAXExpandedAttribute)
+    static let isHidden = AttributeName<Bool>(kAXHiddenAttribute)
 
-    var position: MutableAttributeName<CGPoint> { .init(kAXPositionAttribute) }
-    var size: MutableAttributeName<CGSize> { .init(kAXSizeAttribute) }
-    var frame: AttributeName<CGRect> { "AXFrame" }
+    static let className = AttributeName<String>("AXClassName")
 
-    var title: AttributeName<String> { .init(kAXTitleAttribute) }
-    var titleUIElement: AttributeName<Accessibility.Element> { .init(kAXTitleUIElementAttribute) }
-    var localizedDescription: AttributeName<String> { .init(kAXDescriptionAttribute) }
-    var identifier: AttributeName<String> { .init(kAXIdentifierAttribute) }
-    var role: AttributeName<String> { .init(kAXRoleAttribute) }
-    var subrole: AttributeName<String> { .init(kAXSubroleAttribute) }
-    var roleDescription: AttributeName<String> { .init(kAXRoleDescriptionAttribute) }
-    var help: AttributeName<String> { .init(kAXHelpAttribute) }
+    static let value = MutableAttributeName<Any>(kAXValueAttribute)
+    static let placeholderValue = AttributeName<String>(kAXPlaceholderValueAttribute)
 
-    var noOfChars: AttributeName<Int> { .init(kAXNumberOfCharactersAttribute) }
+    static let position = MutableAttributeName<CGPoint>(kAXPositionAttribute)
+    static let size = MutableAttributeName<CGSize>(kAXSizeAttribute)
+    static let frame = AttributeName<CGRect>("AXFrame")
 
-    var isSelected: MutableAttributeName<Bool> { .init(kAXSelectedAttribute) }
-    var isFocused: MutableAttributeName<Bool> { .init(kAXFocusedAttribute) }
-    var isEnabled: AttributeName<Bool> { .init(kAXEnabledAttribute) }
+    static let title = AttributeName<String>(kAXTitleAttribute)
+    static let titleUIElement = AttributeName<Accessibility.Element>(kAXTitleUIElementAttribute)
+    static let localizedDescription = AttributeName<String>(kAXDescriptionAttribute)
+    static let identifier = AttributeName<String>(kAXIdentifierAttribute)
+    static let role = AttributeName<String>(kAXRoleAttribute)
+    static let subrole = AttributeName<String>(kAXSubroleAttribute)
+    static let roleDescription = AttributeName<String>(kAXRoleDescriptionAttribute)
+    static let help = AttributeName<String>(kAXHelpAttribute)
 
-    var selectedRows: AttributeName<[AXUIElement]> { .init(kAXSelectedRowsAttribute) }
-    var selectedColumns: AttributeName<[AXUIElement]> { .init(kAXSelectedColumnsAttribute) }
-    var selectedCells: AttributeName<[AXUIElement]> { .init(kAXSelectedCellsAttribute) }
+    static let noOfChars = AttributeName<Int>(kAXNumberOfCharactersAttribute)
 
-    // https://developer.apple.com/documentation/applicationservices/axactionconstants_h/miscellaneous_defines
-    var press: ActionName { .init(kAXPressAction) }
-    var showMenu: ActionName { .init(kAXShowMenuAction) }
-    var cancel: ActionName { .init(kAXCancelAction) }
-    var scrollToVisible: ActionName { "AXScrollToVisible" }
+    static let isSelected = MutableAttributeName<Bool>(kAXSelectedAttribute)
+    static let isFocused = MutableAttributeName<Bool>(kAXFocusedAttribute)
+    static let isEnabled = AttributeName<Bool>(kAXEnabledAttribute)
 
-    var increment: ActionName { .init(kAXIncrementAction) }
+    static let selectedRows = AttributeName<[AXUIElement]>(kAXSelectedRowsAttribute)
+    static let selectedColumns = AttributeName<[AXUIElement]>(kAXSelectedColumnsAttribute)
+    static let selectedCells = AttributeName<[AXUIElement]>(kAXSelectedCellsAttribute)
+
+    static let press = ActionName(kAXPressAction)
+    static let showMenu = ActionName(kAXShowMenuAction)
+    static let cancel = ActionName(kAXCancelAction)
+    static let scrollToVisible = ActionName("AXScrollToVisible")
+    static let increment = ActionName(kAXIncrementAction)
 
 #if DEBUG
-    var decrement: ActionName { .init(kAXDecrementAction) }
-
-    var minValue: AttributeName<Any> { .init(kAXMinValueAttribute) }
-    var maxValue: AttributeName<Any> { .init(kAXMaxValueAttribute) }
+    static let decrement = ActionName(kAXDecrementAction)
+    static let minValue = AttributeName<Any>(kAXMinValueAttribute)
+    static let maxValue = AttributeName<Any>(kAXMaxValueAttribute)
 #endif
 
     // App-specific
-    var appWindows: AttributeName<[Accessibility.Element]> { .init(kAXWindowsAttribute) }
-    var appMainWindow: AttributeName<Accessibility.Element> { .init(kAXMainWindowAttribute) }
-    var appFocusedWindow: AttributeName<Accessibility.Element> { .init(kAXFocusedWindowAttribute) }
-    var focusedElement: AttributeName<Accessibility.Element> { .init(kAXFocusedUIElementAttribute) }
+    static let appWindows = AttributeName<[Accessibility.Element]>(kAXWindowsAttribute)
+    static let appMainWindow = AttributeName<Accessibility.Element>(kAXMainWindowAttribute)
+    static let appFocusedWindow = AttributeName<Accessibility.Element>(kAXFocusedWindowAttribute)
+    static let focusedElement = AttributeName<Accessibility.Element>(kAXFocusedUIElementAttribute)
 
     // Window-specific
-    var windowIsMain: MutableAttributeName<Bool> { .init(kAXMainAttribute) }
-    var windowIsModal: AttributeName<Bool> { .init(kAXModalAttribute) }
-    var windowIsMinimized: MutableAttributeName<Bool> { .init(kAXMinimizedAttribute) }
-    var windowIsFullScreen: MutableAttributeName<Bool> { "AXFullScreen" }
-    var windowCloseButton: AttributeName<Accessibility.Element> { .init(kAXCloseButtonAttribute) }
-    var windowDefaultButton: AttributeName<Accessibility.Element> { .init(kAXDefaultButtonAttribute) }
-    var windowCancelButton: AttributeName<Accessibility.Element> { .init(kAXCancelButtonAttribute) }
+    static let windowIsMain = MutableAttributeName<Bool>(kAXMainAttribute)
+    static let windowIsModal = AttributeName<Bool>(kAXModalAttribute)
+    static let windowIsMinimized = MutableAttributeName<Bool>(kAXMinimizedAttribute)
+    static let windowIsFullScreen = MutableAttributeName<Bool>("AXFullScreen")
+    static let windowCloseButton = AttributeName<Accessibility.Element>(kAXCloseButtonAttribute)
+    static let windowDefaultButton = AttributeName<Accessibility.Element>(kAXDefaultButtonAttribute)
+    static let windowCancelButton = AttributeName<Accessibility.Element>(kAXCancelButtonAttribute)
+}
+
+public extension Accessibility.Names {
+    var rows: AttributeName<[Accessibility.Element]> { CachedStandardNames.rows }
+    var children: AttributeName<[Accessibility.Element]> { CachedStandardNames.children }
+    var childrenInNavigationOrder: AttributeName<[Accessibility.Element]> { CachedStandardNames.childrenInNavigationOrder }
+    var selectedChildren: AttributeName<[Accessibility.Element]> { CachedStandardNames.selectedChildren }
+    var linkedElements: AttributeName<[Accessibility.Element]> { CachedStandardNames.linkedElements }
+    // ["SectionObject": <AXUIElement 0x60000387e160> {pid=16768}, "SectionUniqueID": 11266711619528580561, "SectionDescription": Messages]
+    var sections: AttributeName<[[String: CFTypeRef]]> { CachedStandardNames.sections }
+    var parent: AttributeName<Accessibility.Element> { CachedStandardNames.parent }
+    var valueDescription: AttributeName<Any> { CachedStandardNames.valueDescription }
+
+    var isExpanded: AttributeName<Bool> { CachedStandardNames.isExpanded }
+    var isHidden: AttributeName<Bool> { CachedStandardNames.isHidden }
+
+    // this wont work without the com.apple.private.accessibility.inspection entitlement
+    // https://stackoverflow.com/questions/45590888/how-to-get-the-objective-c-class-name-corresponding-to-an-axuielement
+    var className: AttributeName<String> { CachedStandardNames.className }
+
+    var value: MutableAttributeName<Any> { CachedStandardNames.value }
+    var placeholderValue: AttributeName<String> { CachedStandardNames.placeholderValue }
+
+    var position: MutableAttributeName<CGPoint> { CachedStandardNames.position }
+    var size: MutableAttributeName<CGSize> { CachedStandardNames.size }
+    var frame: AttributeName<CGRect> { CachedStandardNames.frame }
+
+    var title: AttributeName<String> { CachedStandardNames.title }
+    var titleUIElement: AttributeName<Accessibility.Element> { CachedStandardNames.titleUIElement }
+    var localizedDescription: AttributeName<String> { CachedStandardNames.localizedDescription }
+    var identifier: AttributeName<String> { CachedStandardNames.identifier }
+    var role: AttributeName<String> { CachedStandardNames.role }
+    var subrole: AttributeName<String> { CachedStandardNames.subrole }
+    var roleDescription: AttributeName<String> { CachedStandardNames.roleDescription }
+    var help: AttributeName<String> { CachedStandardNames.help }
+
+    var noOfChars: AttributeName<Int> { CachedStandardNames.noOfChars }
+
+    var isSelected: MutableAttributeName<Bool> { CachedStandardNames.isSelected }
+    var isFocused: MutableAttributeName<Bool> { CachedStandardNames.isFocused }
+    var isEnabled: AttributeName<Bool> { CachedStandardNames.isEnabled }
+
+    var selectedRows: AttributeName<[AXUIElement]> { CachedStandardNames.selectedRows }
+    var selectedColumns: AttributeName<[AXUIElement]> { CachedStandardNames.selectedColumns }
+    var selectedCells: AttributeName<[AXUIElement]> { CachedStandardNames.selectedCells }
+
+    // https://developer.apple.com/documentation/applicationservices/axactionconstants_h/miscellaneous_defines
+    var press: ActionName { CachedStandardNames.press }
+    var showMenu: ActionName { CachedStandardNames.showMenu }
+    var cancel: ActionName { CachedStandardNames.cancel }
+    var scrollToVisible: ActionName { CachedStandardNames.scrollToVisible }
+
+    var increment: ActionName { CachedStandardNames.increment }
+
+#if DEBUG
+    var decrement: ActionName { CachedStandardNames.decrement }
+
+    var minValue: AttributeName<Any> { CachedStandardNames.minValue }
+    var maxValue: AttributeName<Any> { CachedStandardNames.maxValue }
+#endif
+
+    // App-specific
+    var appWindows: AttributeName<[Accessibility.Element]> { CachedStandardNames.appWindows }
+    var appMainWindow: AttributeName<Accessibility.Element> { CachedStandardNames.appMainWindow }
+    var appFocusedWindow: AttributeName<Accessibility.Element> { CachedStandardNames.appFocusedWindow }
+    var focusedElement: AttributeName<Accessibility.Element> { CachedStandardNames.focusedElement }
+
+    // Window-specific
+    var windowIsMain: MutableAttributeName<Bool> { CachedStandardNames.windowIsMain }
+    var windowIsModal: AttributeName<Bool> { CachedStandardNames.windowIsModal }
+    var windowIsMinimized: MutableAttributeName<Bool> { CachedStandardNames.windowIsMinimized }
+    var windowIsFullScreen: MutableAttributeName<Bool> { CachedStandardNames.windowIsFullScreen }
+    var windowCloseButton: AttributeName<Accessibility.Element> { CachedStandardNames.windowCloseButton }
+    var windowDefaultButton: AttributeName<Accessibility.Element> { CachedStandardNames.windowDefaultButton }
+    var windowCancelButton: AttributeName<Accessibility.Element> { CachedStandardNames.windowCancelButton }
 }
