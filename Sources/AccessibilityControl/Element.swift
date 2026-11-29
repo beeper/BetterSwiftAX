@@ -117,6 +117,20 @@ extension Accessibility {
         public func setMessagingTimeout(_ timeout: Float?, file: StaticString = #fileID, line: UInt = #line) throws {
             try check(AXUIElementSetMessagingTimeout(raw, timeout ?? 0), file: file, line: line)
         }
+
+        /// Runs `body` with a temporary per-element AX messaging timeout (in seconds) and resets
+        /// the element back to the global default (`0`) afterward. Useful to avoid macOS's 6-second
+        /// default stall when polling potentially unresponsive elements.
+        public func withMessagingTimeout<T>(
+            _ timeout: Float,
+            file: StaticString = #fileID,
+            line: UInt = #line,
+            _ body: () throws -> T
+        ) throws -> T {
+            try setMessagingTimeout(timeout, file: file, line: line)
+            defer { _ = AXUIElementSetMessagingTimeout(raw, 0) }
+            return try body()
+        }
     }
 }
 
