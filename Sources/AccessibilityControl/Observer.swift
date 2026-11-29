@@ -117,12 +117,60 @@ private func observerCallback(
     subscription.invoke(with: dict)
 }
 
+internal final class ObserverPool: @unchecked Sendable {
+    static let shared = ObserverPool()
+
+    private struct Key: Hashable {
+        let pid: pid_t
+        let runLoop: ObjectIdentifier
+        let mode: String
+    }
+
+    private struct WeakBox {
+        weak var observer: Accessibility.Observer?
+    }
+
+    private let lock = NSLock()
+    private var entries: [Key: WeakBox] = [:]
+
+    func observer(
+        pid: pid_t,
+        on runLoop: RunLoop,
+        mode: RunLoop.Mode,
+        file: StaticString,
+        line: UInt
+    ) throws -> Accessibility.Observer {
+        let key = Key(pid: pid, runLoop: ObjectIdentifier(runLoop.getCFRunLoop()), mode: mode.rawValue)
+        if let existing = lock.withLock({ entries[key]?.observer }) {
+            return existing
+        }
+        let created = try Accessibility.Observer(pid: pid, on: runLoop, mode: mode, file: file, line: line)
+        return lock.withLock {
+            if let existing = entries[key]?.observer {
+                return existing
+            }
+            if entries.count >= 32 {
+                entries = entries.filter { $0.value.observer != nil }
+            }
+            entries[key] = WeakBox(observer: created)
+            return created
+        }
+    }
+}
+
 extension Accessibility {
-    public struct Notification: AccessibilityPhantomName {
+    public struct Notification: AccessibilityPhantomName, @unchecked Sendable {
         public let value: String
+        public let cfValue: CFString
 
         public init(_ value: String) {
             self.value = value
+            self.cfValue = value as CFString
+        }
+
+        public init(_ cfString: CFString) {
+            self.value = cfString as String
+            self.cfValue = cfString
         }
     }
 
@@ -291,7 +339,8 @@ extension Accessibility.Element {
         line: UInt = #line,
         callback: @escaping Accessibility.Observer.Callback
     ) throws -> Accessibility.Observer.Token {
-        try Accessibility.Observer(pid: pid(file: file, line: line), on: runLoop, mode: mode, file: file, line: line)
+        try ObserverPool.shared
+            .observer(pid: pid(file: file, line: line), on: runLoop, mode: mode, file: file, line: line)
             .observe(notification, for: self, file: file, line: line, callback: callback)
     }
 
