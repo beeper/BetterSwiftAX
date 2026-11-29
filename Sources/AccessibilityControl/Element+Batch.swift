@@ -313,6 +313,19 @@ extension Accessibility.Element {
         )
     }
 
+    @available(macOS 14.0, *)
+    private static func cfNames<First: AccessibilityAttributeName, each Rest: AccessibilityAttributeName>(
+        _ first: KeyPath<Accessibility.Names, First>,
+        _ rest: repeat KeyPath<Accessibility.Names, each Rest>
+    ) -> [CFString] {
+        let names = Accessibility.Names()
+        var cfNames: [CFString] = [names[keyPath: first].cfValue]
+        for key in repeat each rest {
+            cfNames.append(names[keyPath: key].cfValue)
+        }
+        return cfNames
+    }
+
     /// Fetch any number (1+) of typed attributes in a single IPC round-trip (macOS 14+).
     @available(macOS 14.0, *)
     public func fetchMany<First: AccessibilityAttributeName, each Rest: AccessibilityAttributeName>(
@@ -321,12 +334,7 @@ extension Accessibility.Element {
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> (First.AttributeValue, repeat (each Rest).AttributeValue) {
-        let names = Accessibility.Names()
-        var cfNames: [CFString] = [names[keyPath: first].cfValue]
-        for key in repeat each rest {
-            cfNames.append(names[keyPath: key].cfValue)
-        }
-        let arr = try fetchRawCFArray(cfNames, options: .stopOnError, file: file, line: line)
+        let arr = try fetchRawCFArray(Self.cfNames(first, repeat each rest), options: .stopOnError, file: file, line: line)
         var index = 0
         func next<T>(_ type: T.Type) throws -> T {
             defer { index += 1 }
@@ -344,12 +352,7 @@ extension Accessibility.Element {
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> (First.AttributeValue?, repeat (each Rest).AttributeValue?) {
-        let names = Accessibility.Names()
-        var cfNames: [CFString] = [names[keyPath: first].cfValue]
-        for key in repeat each rest {
-            cfNames.append(names[keyPath: key].cfValue)
-        }
-        let arr = try fetchRawCFArray(cfNames, options: [], file: file, line: line)
+        let arr = try fetchRawCFArray(Self.cfNames(first, repeat each rest), options: [], file: file, line: line)
         var index = 0
         func next<T>(_ type: T.Type) -> T? {
             defer { index += 1 }
