@@ -45,6 +45,33 @@ extension Accessibility {
     }
 }
 
+extension Accessibility {
+    /// Remembers, across many `copyPresentAttributeValues` calls (e.g. one XML dump), which dropped
+    /// attribute names are worth retrying one IPC at a time.
+    ///
+    /// A name is no longer retried once `giveUpAfter` retries of it have failed without a single
+    /// success. Names that ever succeed are always retried. On Messages most dropped names never
+    /// succeed (2,000+ wasted IPCs per dump) while a few always do, so output is unchanged there,
+    /// but an app that answers a name only on a few late elements would lose those values.
+    public final class DroppedAttributeRetryBudget {
+        public let giveUpAfter: Int
+        private var failures: [String: Int] = [:]
+
+        public init(giveUpAfter: Int = 8) {
+            self.giveUpAfter = giveUpAfter
+        }
+
+        func shouldRetry(_ name: String) -> Bool {
+            failures[name, default: 0] < giveUpAfter
+        }
+
+        func record(_ name: String, succeeded: Bool) {
+            // A success pins the name as always worth retrying.
+            failures[name] = succeeded ? .min : failures[name, default: 0] + 1
+        }
+    }
+}
+
 extension Accessibility.Element {
     /// Fetch multiple attributes in a single IPC round-trip via `AXUIElementCopyMultipleAttributeValues`.
     ///
@@ -104,13 +131,12 @@ extension Accessibility.Element {
     /// `extraNames` ride along in the same batch but are never retried — use it for attributes
     /// the element may not list (e.g. AXSections), where `noValue` is the expected answer.
     ///
-    /// `shouldRetry` decides per dropped name whether to spend that IPC, and `didRetry` reports each
-    /// retry's outcome, so callers can learn which names are worth retrying.
+    /// Pass a `retryBudget` to skip retries for names it has given up on (see
+    /// `Accessibility.DroppedAttributeRetryBudget`); `nil` retries every dropped name.
     public func copyPresentAttributeValues(
         _ attributeNames: [String],
         alsoFetching extraNames: [String] = [],
-        shouldRetry: (String) -> Bool = { _ in true },
-        didRetry: (String, Bool) -> Void = { _, _ in },
+        retryBudget: Accessibility.DroppedAttributeRetryBudget? = nil,
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [String: AnyObject] {
@@ -128,14 +154,11 @@ extension Accessibility.Element {
                 break
             }
         }
-        for name in dropped where shouldRetry(name) {
+        for name in dropped where retryBudget?.shouldRetry(name) ?? true {
             var value: AnyObject?
-            if AXUIElementCopyAttributeValue(raw, name as CFString, &value) == .success, let value {
-                results[name] = value
-                didRetry(name, true)
-            } else {
-                didRetry(name, false)
-            }
+            let succeeded = AXUIElementCopyAttributeValue(raw, name as CFString, &value) == .success && value != nil
+            if succeeded { results[name] = value }
+            retryBudget?.record(name, succeeded: succeeded)
         }
         return results
     }
