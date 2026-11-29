@@ -185,7 +185,13 @@ extension AXTool {
                 return "\(sink.utf8.count) bytes"
             }
 
-            measure("dumpXML (fast / 1 IPC)") {
+            measure("dumpXML (full, adaptive retry)") {
+                var sink = ""
+                try app.dumpXML(to: &sink, excludingPII: true, fast: false, adaptiveDroppedAttributeRetry: true)
+                return "\(sink.utf8.count) bytes"
+            }
+
+            measure("dumpXML (fast)") {
                 var sink = ""
                 try app.dumpXML(to: &sink, excludingPII: true, fast: true)
                 return "\(sink.utf8.count) bytes"

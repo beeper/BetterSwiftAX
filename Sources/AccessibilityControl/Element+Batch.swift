@@ -103,9 +103,14 @@ extension Accessibility.Element {
     /// `attributeNames` that the batch reports as `noValue` are retried one IPC each.
     /// `extraNames` ride along in the same batch but are never retried — use it for attributes
     /// the element may not list (e.g. AXSections), where `noValue` is the expected answer.
+    ///
+    /// `shouldRetry` decides per dropped name whether to spend that IPC, and `didRetry` reports each
+    /// retry's outcome, so callers can learn which names are worth retrying.
     public func copyPresentAttributeValues(
         _ attributeNames: [String],
         alsoFetching extraNames: [String] = [],
+        shouldRetry: (String) -> Bool = { _ in true },
+        didRetry: (String, Bool) -> Void = { _, _ in },
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [String: AnyObject] {
@@ -123,10 +128,13 @@ extension Accessibility.Element {
                 break
             }
         }
-        for name in dropped {
+        for name in dropped where shouldRetry(name) {
             var value: AnyObject?
             if AXUIElementCopyAttributeValue(raw, name as CFString, &value) == .success, let value {
                 results[name] = value
+                didRetry(name, true)
+            } else {
+                didRetry(name, false)
             }
         }
         return results

@@ -61,6 +61,16 @@ public struct XMLDumper {
     public var includeActions = true
     public var includeSections = true
     public var shallow = false
+    /// When `true`, stop retrying an attribute name that the batch fetch drops (see
+    /// `copyPresentAttributeValues`) once its retries have failed
+    /// `adaptiveRetryGiveUpThreshold` times in this dump without a single success.
+    ///
+    /// On Messages most dropped names never succeed on retry (2,000+ wasted IPCs per dump) while a
+    /// few always do, so this keeps the output identical there. It is a heuristic, though: an app
+    /// that answers a name only on some elements, after more misses than the threshold, would lose
+    /// those values. Off by default.
+    public var adaptiveDroppedAttributeRetry = false
+    public var adaptiveRetryGiveUpThreshold = 8
 
     public init(
         maxDepth: Int? = nil,
@@ -70,8 +80,10 @@ public struct XMLDumper {
         intendingToExcludePII: Bool = false,
         includeActions: Bool = true,
         includeSections: Bool = true,
-        shallow: Bool = false
+        shallow: Bool = false,
+        adaptiveDroppedAttributeRetry: Bool = false
     ) {
+        self.adaptiveDroppedAttributeRetry = adaptiveDroppedAttributeRetry
         self.maxDepth = maxDepth
         self.indentation = indentation
         self.excludedRoles = excludedRoles
@@ -80,6 +92,12 @@ public struct XMLDumper {
         self.includeActions = includeActions
         self.includeSections = includeSections
         self.shallow = shallow
+    }
+
+    /// Per-dump record of which dropped attribute names were worth retrying.
+    private final class RetryStats {
+        var failures: [String: Int] = [:]
+        var succeeded: Set<String> = []
     }
 
     private func indentString(_ level: Int, cache: inout [String]) -> String {
@@ -146,7 +164,8 @@ public struct XMLDumper {
             indent: indent,
             shallow: shallow,
             preamble: preamble,
-            indentCache: &indentCache
+            indentCache: &indentCache,
+            retryStats: RetryStats()
         )
     }
 
@@ -157,7 +176,8 @@ public struct XMLDumper {
         indent: Int,
         shallow: Bool?,
         preamble: String?,
-        indentCache: inout [String]
+        indentCache: inout [String],
+        retryStats: RetryStats
     ) throws {
         let shallow = shallow ?? self.shallow
         let whitespace = indentString(indent, cache: &indentCache)
@@ -208,7 +228,19 @@ public struct XMLDumper {
             if !supportedRole { unlisted.insert(kAXRoleAttribute) }
             if !shallow && !supportedChildren { unlisted.insert(kAXChildrenAttribute) }
             if !shallow && includeSections && !supportedSections { unlisted.insert(Self.sectionsName) }
-            batchValues = try? element.copyPresentAttributeValues(namesToFetch, alsoFetching: Array(unlisted))
+            if adaptiveDroppedAttributeRetry {
+                let threshold = adaptiveRetryGiveUpThreshold
+                batchValues = try? element.copyPresentAttributeValues(
+                    namesToFetch,
+                    alsoFetching: Array(unlisted),
+                    shouldRetry: { retryStats.succeeded.contains($0) || retryStats.failures[$0, default: 0] < threshold },
+                    didRetry: { name, ok in
+                        if ok { retryStats.succeeded.insert(name) } else { retryStats.failures[name, default: 0] += 1 }
+                    }
+                )
+            } else {
+                batchValues = try? element.copyPresentAttributeValues(namesToFetch, alsoFetching: Array(unlisted))
+            }
         }
 
         let role: String
@@ -258,7 +290,7 @@ public struct XMLDumper {
                 output.write(attributeContainingElementsName)
                 output.write(">\n")
                 for contained in containedElements {
-                    try dumpImpl(contained, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache)
+                    try dumpImpl(contained, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache, retryStats: retryStats)
                 }
                 output.write(whitespace2)
                 output.write("</")
@@ -289,7 +321,11 @@ public struct XMLDumper {
                 }
 
                 if includeActionDesc {
-                    writeAttribute(to: &output, name: "description", value: action.description)
+                    writeAttribute(
+                        to: &output,
+                        name: "description",
+                        value: action.dumpDescription
+                    )
                 }
                 output.write("></action>\n")
             }
@@ -326,7 +362,7 @@ public struct XMLDumper {
                 if let rawObject = section["SectionObject"],
                    let sectionElement = Accessibility.Element(erased: rawObject as AnyObject) {
                     output.write(">\n")
-                    try dumpImpl(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache)
+                    try dumpImpl(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache, retryStats: retryStats)
                     output.write(whitespace2)
                     output.write("</section>\n")
                 } else {
@@ -344,14 +380,17 @@ public struct XMLDumper {
 
         guard let children else { return }
         for (index, child) in children.enumerated() {
-            try dumpImpl(child, to: &output, depth: depth + 1, indent: indent + 1, shallow: nil, preamble: "children[\(index)]", indentCache: &indentCache)
+            try dumpImpl(child, to: &output, depth: depth + 1, indent: indent + 1, shallow: nil, preamble: "children[\(index)]", indentCache: &indentCache, retryStats: retryStats)
         }
     }
 
-    /// Dump the entire subtree in a **single IPC round-trip** using `AXUIElementCopyHierarchy`.
+    /// Dump the subtree with only `attributes` per element (no actions, sections, or element-valued
+    /// attributes), which is several times faster than `dump(_:to:)`.
     ///
-    /// This is typically 50x–200x faster than `dump(_:to:)` on large UI trees because it fetches
-    /// `attributes` for every element in one call instead of querying each element individually.
+    /// By default each element costs one `AXUIElementCopyMultipleAttributeValues` IPC. Apps answer
+    /// that faster in total than a single `AXUIElementCopyHierarchy` call for the whole tree (~2.4x
+    /// on Messages). Passing `maxArrayCount` or `truncateStrings` uses `AXUIElementCopyHierarchy`
+    /// instead, since those payload bounds are only available as its server-side options.
     public func dumpFast(
         _ element: Accessibility.Element,
         to output: inout some TextOutputStream,
@@ -372,19 +411,46 @@ public struct XMLDumper {
             requested.append(kAXChildrenAttribute)
         }
 
-        let options = Accessibility.HierarchyOptions(
-            arrayAttributes: shallow ? nil : [kAXChildrenAttribute],
-            maxArrayCount: maxArrayCount,
-            maxDepth: maxDepth,
-            truncateStrings: truncateStrings
-        )
-        let hierarchy = try element.copyHierarchy(requesting: requested, options: options)
+        let lookup: (Accessibility.Element) -> [String: AnyObject]?
+        if maxArrayCount == nil && truncateStrings == nil {
+            let names = requested as CFArray
+            lookup = { element in
+                var values: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(element.raw, names, [], &values) == .success,
+                      let values, CFArrayGetCount(values) == requested.count
+                else { return nil }
+                var result: [String: AnyObject] = [:]
+                result.reserveCapacity(requested.count)
+                for (index, name) in requested.enumerated() {
+                    if case .success(let value) = Accessibility.decodeMultipleAttributeEntry(
+                        cfArrayObject(values, at: index), file: #fileID, line: #line
+                    ) {
+                        result[name] = value
+                    }
+                }
+                return result
+            }
+        } else {
+            let options = Accessibility.HierarchyOptions(
+                arrayAttributes: shallow ? nil : [kAXChildrenAttribute],
+                maxArrayCount: maxArrayCount,
+                maxDepth: maxDepth,
+                truncateStrings: truncateStrings
+            )
+            let hierarchy = try element.copyHierarchy(requesting: requested, options: options)
+            lookup = { element in
+                guard let snapshot = hierarchy.snapshot(for: element) else { return nil }
+                var result: [String: AnyObject] = [:]
+                snapshot.forEachAttributeValue { name, value in result[name] = value }
+                return result
+            }
+        }
 
         var indentCache = [""]
         var ancestors = Set<Accessibility.Element>()
-        dumpHierarchyNode(
+        dumpSnapshotNode(
             element,
-            hierarchy: hierarchy,
+            lookup: lookup,
             to: &output,
             depth: 0,
             indent: 0,
@@ -394,9 +460,9 @@ public struct XMLDumper {
         )
     }
 
-    private func dumpHierarchyNode(
+    private func dumpSnapshotNode(
         _ element: Accessibility.Element,
-        hierarchy: Accessibility.HierarchyResult,
+        lookup: (Accessibility.Element) -> [String: AnyObject]?,
         to output: inout some TextOutputStream,
         depth: Int,
         indent: Int,
@@ -411,11 +477,11 @@ public struct XMLDumper {
             return
         }
 
-        guard let snapshot = hierarchy.snapshot(for: element) else {
+        guard let values = lookup(element) else {
             return
         }
 
-        let role = snapshot.entry(for: Accessibility.Names().role)?.stringValue ?? "AXUnknown"
+        let role = values[kAXRoleAttribute] as? String ?? "AXUnknown"
         guard !excludedRoles.contains(role) else {
             return
         }
@@ -427,10 +493,8 @@ public struct XMLDumper {
         defer { ancestors.remove(element) }
 
         var attributes = [String: Any]()
-        snapshot.forEachAttributeValue { name, value in
-            if !excludedAttributes.contains(name) {
-                attributes[name] = value
-            }
+        for (name, value) in values where !excludedAttributes.contains(name) {
+            attributes[name] = value
         }
         _ = writeOpenTag(
             role: role, element: element, attributes: attributes,
@@ -443,13 +507,15 @@ public struct XMLDumper {
             return
         }
 
-        guard let children = snapshot.entry(for: Accessibility.Names().children)?.elementValues else {
+        guard let rawChildren = values[kAXChildrenAttribute],
+              let children = [Accessibility.Element](axRaw: rawChildren)
+        else {
             return
         }
         for (index, child) in children.enumerated() {
-            dumpHierarchyNode(
+            dumpSnapshotNode(
                 child,
-                hierarchy: hierarchy,
+                lookup: lookup,
                 to: &output,
                 depth: depth + 1,
                 indent: indent + 1,
@@ -509,6 +575,7 @@ public extension Accessibility.Element {
         fast: Bool = false,
         maxArrayCount: Int? = nil,
         truncateStrings: Bool? = nil,
+        adaptiveDroppedAttributeRetry: Bool = false,
     ) throws {
         var excludedAttributes = excludedAttributes
         if excludingPII {
@@ -523,6 +590,7 @@ public extension Accessibility.Element {
             includeActions: includeActions,
             includeSections: includeSections,
             shallow: shallow,
+            adaptiveDroppedAttributeRetry: adaptiveDroppedAttributeRetry
         )
         if fast {
             try dumper.dumpFast(

@@ -15,7 +15,7 @@ public extension Accessibility.Element {
     func dumpProperties() -> Properties {
         var props = Properties()
         for act in (try? supportedActions()) ?? [] {
-            props.actions.append((act.name, act.description))
+            props.actions.append((act.name, act.dumpDescription))
         }
         if let supportedAttrs = try? supportedAttributes() {
             let names = supportedAttrs.map(\.name.value)

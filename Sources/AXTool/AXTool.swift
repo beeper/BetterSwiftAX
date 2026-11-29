@@ -42,7 +42,10 @@ extension AXTool {
         @Flag(name: [.customLong("no-actions")], help: "Skips dumping actions.")
         var excludeActions = false
 
-        @Flag(name: [.customShort("f"), .customLong("fast")], help: "Uses single-IPC AXUIElementCopyHierarchy for a much faster dump.")
+        @Flag(name: [.customLong("adaptive-retry")], help: "Stops retrying attributes the batch fetch keeps dropping (see XMLDumper.adaptiveDroppedAttributeRetry).")
+        var adaptiveRetry = false
+
+        @Flag(name: [.customShort("f"), .customLong("fast")], help: "Dumps only a standard attribute set (no actions or sections), much faster.")
         var fast = false
 
         @Option(name: [.customShort("x"), .customLong("exclude-role")], help: "Skips dumping UI elements with the given role.")
@@ -71,7 +74,8 @@ extension AXTool {
                 excludingAttributes: Set(excludedAttributes),
                 includeActions: !excludeActions,
                 includeSections: !excludeSections,
-                fast: fast
+                fast: fast,
+                adaptiveDroppedAttributeRetry: adaptiveRetry
             )
             print(output)
         }
