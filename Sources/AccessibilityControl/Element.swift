@@ -5,7 +5,7 @@ import WindowControl
 
 extension Accessibility {
     @dynamicMemberLookup
-    public final class Element: CustomStringConvertible {
+    public struct Element: CustomStringConvertible, @unchecked Sendable {
         public let raw: AXUIElement
 
         public var description: String { "\(raw)" }
@@ -14,7 +14,7 @@ extension Accessibility {
             self.raw = raw
         }
 
-        public convenience init?(erased object: CFTypeRef) {
+        public init?(erased object: CFTypeRef) {
             guard CFGetTypeID(object) == AXUIElementGetTypeID() else { return nil }
             self.init(raw: object as! AXUIElement)
         }
@@ -124,7 +124,7 @@ extension Accessibility.Element: AccessibilityConvertible {
     public func axRaw() -> AnyObject? {
         raw
     }
-    public convenience init?(axRaw: AnyObject) {
+    public init?(axRaw: AnyObject) {
         self.init(erased: axRaw)
     }
 }
@@ -140,8 +140,12 @@ extension Accessibility.Element {
 
 // MARK: - Conformances
 
-extension Accessibility.Element: Equatable {
+extension Accessibility.Element: Hashable {
     public static func == (lhs: Accessibility.Element, rhs: Accessibility.Element) -> Bool {
         CFEqual(lhs.raw, rhs.raw)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(CFHash(raw))
     }
 }
