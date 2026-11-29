@@ -89,8 +89,6 @@ public struct XMLDumper {
         return cache[level]
     }
 
-    private static let roleKey = kAXRoleAttribute as CFString
-    private static let childrenKey = kAXChildrenAttribute as CFString
     private static let sectionsName = Accessibility.Names().sections.value
 
     private func writeCommentLine(_ text: String, whitespace: String, to output: inout some TextOutputStream) {
@@ -176,12 +174,14 @@ public struct XMLDumper {
         let supportedNames = (namesStatus == .success ? (rawNames as? [String]) : nil)
 
         var batchValues: [String: AnyObject]? = nil
-        var supportedRole = false
-        var supportedChildren = false
-        var supportedSections = false
+        // Names requested only because the element didn't list them; fetched but never emitted.
+        var unlisted: Set<String> = []
         if let supportedNames {
             var namesToFetch: [String] = []
-            namesToFetch.reserveCapacity(supportedNames.count + 3)
+            namesToFetch.reserveCapacity(supportedNames.count)
+            var supportedRole = false
+            var supportedChildren = false
+            var supportedSections = false
             for name in supportedNames {
                 switch name {
                 case kAXRoleAttribute:
@@ -205,35 +205,10 @@ public struct XMLDumper {
             }
             // Always request role, children, and sections in the same batch IPC even if an element
             // omits them from AXUIElementCopyAttributeNames (e.g. AXSections is often unlisted).
-            if !supportedRole {
-                namesToFetch.append(kAXRoleAttribute)
-            }
-            if !shallow && !supportedChildren {
-                namesToFetch.append(kAXChildrenAttribute)
-            }
-            if !shallow && includeSections && !supportedSections {
-                namesToFetch.append(Self.sectionsName)
-            }
-            batchValues = try? element.copyPresentAttributeValues(namesToFetch)
-            // Some apps (e.g. Messages) answer the batch with noValue for attributes that a single
-            // AXUIElementCopyAttributeValue returns fine (AXCustomRotors, text ranges), so retry
-            // listed names that the batch dropped, one IPC each.
-            if batchValues != nil {
-                func isListed(_ name: String) -> Bool {
-                    switch name {
-                    case kAXRoleAttribute: return supportedRole
-                    case kAXChildrenAttribute: return supportedChildren
-                    case Self.sectionsName: return supportedSections
-                    default: return true
-                    }
-                }
-                for name in namesToFetch where batchValues![name] == nil && isListed(name) {
-                    var value: AnyObject?
-                    if AXUIElementCopyAttributeValue(element.raw, name as CFString, &value) == .success, let value {
-                        batchValues![name] = value
-                    }
-                }
-            }
+            if !supportedRole { unlisted.insert(kAXRoleAttribute) }
+            if !shallow && !supportedChildren { unlisted.insert(kAXChildrenAttribute) }
+            if !shallow && includeSections && !supportedSections { unlisted.insert(Self.sectionsName) }
+            batchValues = try? element.copyPresentAttributeValues(namesToFetch, alsoFetching: Array(unlisted))
         }
 
         let role: String
@@ -258,12 +233,7 @@ public struct XMLDumper {
         var attributes = [String: Any]()
         if let batchValues {
             attributes.reserveCapacity(batchValues.count)
-            for (name, value) in batchValues where !excludedAttributes.contains(name) {
-                if (name == kAXRoleAttribute && !supportedRole)
-                    || (name == kAXChildrenAttribute && !supportedChildren)
-                    || (name == Self.sectionsName && !supportedSections) {
-                    continue
-                }
+            for (name, value) in batchValues where !excludedAttributes.contains(name) && !unlisted.contains(name) {
                 attributes[name] = value
             }
         } else if let supportedNames {
@@ -445,7 +415,7 @@ public struct XMLDumper {
             return
         }
 
-        let role = snapshot.entry(for: Self.roleKey)?.stringValue ?? "AXUnknown"
+        let role = snapshot.entry(for: Accessibility.Names().role)?.stringValue ?? "AXUnknown"
         guard !excludedRoles.contains(role) else {
             return
         }
@@ -473,7 +443,7 @@ public struct XMLDumper {
             return
         }
 
-        guard let children = snapshot.entry(for: Self.childrenKey)?.elementValues else {
+        guard let children = snapshot.entry(for: Accessibility.Names().children)?.elementValues else {
             return
         }
         for (index, child) in children.enumerated() {

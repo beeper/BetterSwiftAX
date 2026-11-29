@@ -295,9 +295,7 @@ extension AXTool {
                     return "\(found.count) elements on \(target.role)"
                 }
             } else {
-                let label = "searchElements (AXButton, limit 20)"
-                let pad = String(repeating: " ", count: max(0, 38 - label.count))
-                print("\(label)\(pad)          -          -          -  (skipped: no \(searchPredicateName) container)")
+                print("\(pad("searchElements (AXButton, limit 20)", 38, left: true)) \(pad("-", 10)) \(pad("-", 10)) \(pad("-", 10))  (skipped: no \(searchPredicateName) container)")
             }
 
             // 5. Observer setup/teardown (A/B) across distinct elements so the same (element, notification)
