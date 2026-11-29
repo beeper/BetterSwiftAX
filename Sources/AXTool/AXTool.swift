@@ -277,11 +277,27 @@ extension AXTool {
                 }
             }
 
-            measure("searchElements (AXButton, limit 20)") {
-                let found = try app.searchElements(
-                    matching: .init(searchKeys: ["AXButtonSearchKey"], resultsLimit: 20)
-                )
-                return "\(found.count) elements"
+            let searchPredicateName = "AXUIElementsForSearchPredicate"
+            var searchTarget: (element: Accessibility.Element, role: String)?
+            for elt in app.recursiveChildren().prefix(200) {
+                if let paramAttrs = try? elt.supportedParameterizedAttributes(),
+                   paramAttrs.contains(where: { $0.name.value == searchPredicateName }) {
+                    let role = (try? elt.role()) ?? "AXUnknown"
+                    searchTarget = (elt, role)
+                    break
+                }
+            }
+            if let target = searchTarget {
+                measure("searchElements (AXButton, limit 20)") {
+                    let found = try target.element.searchElements(
+                        matching: .init(searchKeys: ["AXButtonSearchKey"], resultsLimit: 20)
+                    )
+                    return "\(found.count) elements on \(target.role)"
+                }
+            } else {
+                let label = "searchElements (AXButton, limit 20)"
+                let pad = String(repeating: " ", count: max(0, 38 - label.count))
+                print("\(label)\(pad)          -          -          -  (skipped: no \(searchPredicateName) container)")
             }
 
             // 5. Observer setup/teardown (A/B) across distinct elements so the same (element, notification)

@@ -81,12 +81,29 @@ extension Accessibility.Names {
 
 extension Accessibility.Element {
     /// Execute a server-side search inside the target process using `AXUIElementsForSearchPredicate`.
+    ///
+    /// Note: call this on a container that advertises `"AXUIElementsForSearchPredicate"` in
+    /// `supportedParameterizedAttributes()` (typically `AXWebArea`, `AXScrollArea`, or `AXWindow`),
+    /// not on the root `AXApplication` element.
     public func searchElements(
         matching predicate: Accessibility.SearchPredicate,
         file: StaticString = #fileID,
         line: UInt = #line
     ) throws -> [Accessibility.Element] {
-        try self.elementsForSearchPredicate(predicate.toCFDictionary(), file: file, line: line)
+        var result: AnyObject?
+        try Accessibility.check(
+            AXUIElementCopyParameterizedAttributeValue(
+                raw,
+                CachedSearchNames.elementsForSearchPredicate.cfValue,
+                predicate.toCFDictionary(),
+                &result
+            ),
+            file: file,
+            line: line
+        )
+        guard let result else { return [] }
+        return try Accessibility.convertFromAX(result)
+            .orThrow(AccessibilityError(.failure, file: file, line: line))
     }
 
     /// Count matching elements inside the target process using `AXUIElementCountForSearchPredicate`.
