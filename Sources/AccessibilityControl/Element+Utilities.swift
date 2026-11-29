@@ -74,11 +74,17 @@ public extension Accessibility.Element {
     // - breadth-first, seems faster than dfs
     // - default max complexity to 3,600; if i dump the complexity of the Messages app right now i get ~360. x10 that, should be plenty
     // - uses single-IPC `copyHierarchy` when available, falling back to per-element BFS IPC
-    func recursiveChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
+    func recursiveChildren(
+        maxTraversalComplexity: Int = 3_600,
+        maxArrayCount: Int? = nil
+    ) -> AnySequence<Accessibility.Element> {
         let cfAttr = kAXChildrenAttribute as CFString
         if let hierarchy = try? copyHierarchy(
             requesting: [kAXChildrenAttribute],
-            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXChildrenAttribute])
+            options: Accessibility.HierarchyOptions(
+                arrayAttributes: [kAXChildrenAttribute],
+                maxArrayCount: maxArrayCount
+            )
         ) {
             return hierarchyBreadthFirstTraverse(
                 hierarchy: hierarchy,
@@ -90,11 +96,17 @@ public extension Accessibility.Element {
         return recursiveTraversal(label: "children", maxTraversalComplexity: maxTraversalComplexity) { try $0.children() }
     }
 
-    func recursiveSelectedChildren(maxTraversalComplexity: Int = 3_600) -> AnySequence<Accessibility.Element> {
+    func recursiveSelectedChildren(
+        maxTraversalComplexity: Int = 3_600,
+        maxArrayCount: Int? = nil
+    ) -> AnySequence<Accessibility.Element> {
         let cfAttr = kAXSelectedChildrenAttribute as CFString
         if let hierarchy = try? copyHierarchy(
             requesting: [kAXSelectedChildrenAttribute],
-            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXSelectedChildrenAttribute])
+            options: Accessibility.HierarchyOptions(
+                arrayAttributes: [kAXSelectedChildrenAttribute],
+                maxArrayCount: maxArrayCount
+            )
         ) {
             return hierarchyBreadthFirstTraverse(
                 hierarchy: hierarchy,
@@ -148,10 +160,16 @@ public extension Accessibility.Element {
         }
     }
 
-    func recursivelyFindChild(withID id: String) -> Accessibility.Element? {
+    func recursivelyFindChild(
+        withID id: String,
+        maxArrayCount: Int? = nil
+    ) -> Accessibility.Element? {
         if let hierarchy = try? copyHierarchy(
             requesting: [kAXChildrenAttribute, kAXIdentifierAttribute],
-            options: Accessibility.HierarchyOptions(arrayAttributes: [kAXChildrenAttribute])
+            options: Accessibility.HierarchyOptions(
+                arrayAttributes: [kAXChildrenAttribute],
+                maxArrayCount: maxArrayCount
+            )
         ) {
             let cfChildren = kAXChildrenAttribute as CFString
             let cfID = kAXIdentifierAttribute as CFString

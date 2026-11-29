@@ -330,7 +330,9 @@ public struct XMLDumper {
     public func dumpFast(
         _ element: Accessibility.Element,
         to output: inout some TextOutputStream,
-        attributes: [String] = XMLDumper.defaultFastAttributes
+        attributes: [String] = XMLDumper.defaultFastAttributes,
+        maxArrayCount: Int? = nil,
+        truncateStrings: Bool? = nil
     ) throws {
         if let maxDepth, maxDepth <= 0 {
             output.write("⚠️ reached max depth (0 >= \(maxDepth))".asComment)
@@ -348,7 +350,9 @@ public struct XMLDumper {
 
         let options = Accessibility.HierarchyOptions(
             arrayAttributes: shallow ? nil : [kAXChildrenAttribute],
-            maxDepth: maxDepth
+            maxArrayCount: maxArrayCount,
+            maxDepth: maxDepth,
+            truncateStrings: truncateStrings
         )
         let hierarchy = try element.copyHierarchy(requesting: requested, options: options)
 
@@ -503,6 +507,8 @@ public extension Accessibility.Element {
         includeActions: Bool = true,
         includeSections: Bool = true,
         fast: Bool = false,
+        maxArrayCount: Int? = nil,
+        truncateStrings: Bool? = nil,
     ) throws {
         var excludedAttributes = excludedAttributes
         if excludingPII {
@@ -519,7 +525,12 @@ public extension Accessibility.Element {
             shallow: shallow,
         )
         if fast {
-            try dumper.dumpFast(self, to: &output)
+            try dumper.dumpFast(
+                self,
+                to: &output,
+                maxArrayCount: maxArrayCount,
+                truncateStrings: truncateStrings
+            )
         } else {
             try dumper.dump(self, to: &output)
         }
