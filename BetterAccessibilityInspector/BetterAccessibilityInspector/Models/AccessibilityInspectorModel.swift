@@ -72,8 +72,7 @@ final class AccessibilityInspectorModel {
 
     func selectNode(_ node: AXHierarchyNode?) {
         guard let element = node?.element,
-              let position = try? element.position(),
-              let size = try? element.size(),
+              let (position, size) = try? element.fetch(\.position, \.size),
               size.width > 0, size.height > 0 else {
             overlayWindow?.hide()
             return
@@ -119,7 +118,10 @@ final class AccessibilityInspectorModel {
         if Task.isCancelled { return }
 
         do {
-            let root = try AXHierarchyBuilder.buildTree(for: selectedApplication)
+            let app = selectedApplication
+            let root = try await Task.detached(priority: .userInitiated) {
+                try AXHierarchyBuilder.buildTree(for: app)
+            }.value
             if Task.isCancelled { return }
             rootNode = root
             errorMessage = nil
