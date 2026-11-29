@@ -316,11 +316,13 @@ public struct XMLDumper {
                 // Selector:(null)"
                 //
                 // (yes, including the newlines.) skip these if we are intending to exclude PII
-                if (intendingToExcludePII && actionName.hasPrefix("AX")) || !intendingToExcludePII {
+                let mayContainPII = intendingToExcludePII && !actionName.hasPrefix("AX")
+                if !mayContainPII {
                     writeAttribute(to: &output, name: "name", value: actionName)
                 }
 
-                if includeActionDesc {
+                // A custom action's description is its name ("Pin <NAME OF A CHAT>"), so it is skipped too.
+                if includeActionDesc && !mayContainPII {
                     writeAttribute(
                         to: &output,
                         name: "description",
