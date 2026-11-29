@@ -3,6 +3,37 @@ import ApplicationServices
 import Combine
 import Foundation
 
+/// AX refcons are registry IDs rather than object pointers. The C callback looks a subscription up
+/// and retains it under the lock, so cancelling on any thread can drop it immediately: a callback
+/// already in flight on the observer's run loop holds its own reference and never sees freed memory
+/// (it may still finish delivering after `cancel()` returns).
+internal final class ObserverSubscriptionRegistry: @unchecked Sendable {
+    static let shared = ObserverSubscriptionRegistry()
+
+    private let lock = NSLock()
+    private var nextID: UInt = 1
+    private var subscriptions: [UInt: ObserverSubscription] = [:]
+
+    func insert(_ subscription: ObserverSubscription) -> UInt {
+        lock.withLock {
+            defer { nextID += 1 }
+            subscriptions[nextID] = subscription
+            return nextID
+        }
+    }
+
+    func subscription(for id: UInt) -> ObserverSubscription? {
+        lock.withLock { subscriptions[id] }
+    }
+
+    func remove(_ id: UInt) {
+        // the removed value is released after the lock is dropped: it may hold the last
+        // reference to its observer
+        let removed = lock.withLock { subscriptions.removeValue(forKey: id) }
+        withExtendedLifetime(removed) {}
+    }
+}
+
 internal final class ObserverSubscription {
     private let lock = NSLock()
     private var callback: Accessibility.Observer.Callback?
@@ -22,19 +53,21 @@ internal final class ObserverSubscription {
         self.callback = callback
     }
 
-    /// Retains `self` as the AX refcon passed to `register`, and returns the token whose
-    /// cancellation balances that retain. If `register` throws, the retain is released immediately.
+    /// Registers `self` and passes its registry ID to `register` as the AX refcon, returning the
+    /// token whose cancellation unregisters it. If `register` throws, it is unregistered immediately.
     func activate(
         _ register: (_ refcon: UnsafeMutableRawPointer) throws -> Void
     ) rethrows -> Accessibility.Observer.Token {
-        let refcon = Unmanaged.passRetained(self)
+        let id = ObserverSubscriptionRegistry.shared.insert(self)
         do {
-            try register(refcon.toOpaque())
+            // IDs start at 1, so the pointer is never nil
+            // swiftlint:disable:next force_unwrapping
+            try register(UnsafeMutableRawPointer(bitPattern: id)!)
         } catch {
-            refcon.release()
+            ObserverSubscriptionRegistry.shared.remove(id)
             throw error
         }
-        return Accessibility.Observer.Token { self.cancel() }
+        return Accessibility.Observer.Token { self.cancel(id: id) }
     }
 
     func invoke(with info: [AnyHashable: Any]) {
@@ -42,24 +75,28 @@ internal final class ObserverSubscription {
         cb?(info)
     }
 
-    private func cancel() {
-        let wasActive: Bool = lock.withLock {
-            defer { callback = nil }
-            return callback != nil
+    private func cancel(id: UInt) {
+        let oldCallback: Accessibility.Observer.Callback? = lock.withLock {
+            let current = callback
+            callback = nil
+            return current
         }
-        guard wasActive else { return }
+        guard oldCallback != nil else { return }
 
-        let removeAndRelease = {
-            AXObserverRemoveNotification(self.observer.raw, self.element.raw, self.notification)
-            Unmanaged.passUnretained(self).release()
-        }
+        ObserverSubscriptionRegistry.shared.remove(id)
 
-        let cfLoop = observer.runLoop
-        if let currentLoop = CFRunLoopGetCurrent(), CFEqual(currentLoop, cfLoop) {
-            removeAndRelease()
+        // AXObserverRemoveNotification is a cross-process call that can block for the AX messaging
+        // timeout, so run it on the observer's run loop instead of the caller's thread. The block
+        // captures only the raw AX objects: if that run loop never runs again, dropping the block
+        // releases them and nothing leaks.
+        let (rawObserver, rawElement, notification) = (observer.raw, element.raw, notification)
+        let removeNotification = { _ = AXObserverRemoveNotification(rawObserver, rawElement, notification) }
+        let runLoop = observer.runLoop
+        if CFEqual(CFRunLoopGetCurrent(), runLoop) {
+            removeNotification()
         } else {
-            CFRunLoopPerformBlock(cfLoop, CFRunLoopMode.commonModes.rawValue, removeAndRelease)
-            CFRunLoopWakeUp(cfLoop)
+            CFRunLoopPerformBlock(runLoop, observer.runLoopMode.rawValue, removeNotification)
+            CFRunLoopWakeUp(runLoop)
         }
     }
 }
@@ -71,14 +108,12 @@ private func observerCallback(
     info: CFDictionary,
     context: UnsafeMutableRawPointer?
 ) {
-    guard let context = context else { return }
+    guard let context,
+          let subscription = ObserverSubscriptionRegistry.shared.subscription(for: UInt(bitPattern: context))
+    else { return }
     var dict = info as? [AnyHashable: Any] ?? [:]
     // Include the element that triggered the notification
     dict["AXUIElement"] = Accessibility.Element(raw: element)
-
-    let subscription = Unmanaged<ObserverSubscription>
-        .fromOpaque(context)
-        .takeUnretainedValue()
     subscription.invoke(with: dict)
 }
 
