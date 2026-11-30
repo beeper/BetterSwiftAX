@@ -51,6 +51,17 @@ struct BatchAndSearchTests {
         #expect(Accessibility.decodeOptionalAttribute(strVal, as: String.self) == "AXButton")
     }
 
+    @Test func decodeMultipleAttributeEntryTreatsCFNullAsNoValue() {
+        let null: AnyObject = kCFNull
+        if case .failure(let error) = Accessibility.decodeMultipleAttributeEntry(null, file: #fileID, line: #line) {
+            #expect(error.code == .noValue)
+        } else {
+            Issue.record("Expected .failure(.noValue) for kCFNull")
+        }
+        // An `Any`-typed attribute would accept NSNull as a value, so this is the case that matters.
+        #expect(Accessibility.decodeOptionalAttribute(null, as: Any.self) == nil)
+    }
+
     @Test func batchFetchEmptyNamesReturnsEmptyWithoutIPC() throws {
         let invalid = Accessibility.Element(pid: -1)
         #expect(try invalid.copyAttributeValues([String]()).isEmpty)

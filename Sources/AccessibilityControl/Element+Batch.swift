@@ -6,14 +6,19 @@ import Foundation
 extension Accessibility {
     /// Decodes one element from an `AXUIElementCopyMultipleAttributeValues` result array.
     /// When `AXCopyMultipleAttributeOptions` does not include `.stopOnError`, failed attributes
-    /// are represented as an `AXValue` of type `.axError`.
+    /// are represented as an `AXValue` of type `.axError`. The header also allows `kCFNull` in a
+    /// slot; it decodes as `.noValue`, matching what `AXUIElementCopyAttributeValue` reports.
     @inline(__always)
     internal static func decodeMultipleAttributeEntry(
         _ raw: AnyObject,
         file: StaticString,
         line: UInt
     ) -> Result<AnyObject, AccessibilityError> {
-        if CFGetTypeID(raw) == AXValueGetTypeID() {
+        let typeID = CFGetTypeID(raw)
+        if typeID == CFNullGetTypeID() {
+            return .failure(AccessibilityError(.noValue, file: file, line: line))
+        }
+        if typeID == AXValueGetTypeID() {
             let axVal = raw as! AXValue
             if AXValueGetType(axVal) == .axError {
                 var err: AXError = .failure
