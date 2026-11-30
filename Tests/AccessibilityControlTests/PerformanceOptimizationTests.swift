@@ -207,6 +207,23 @@ struct AdditionalPerfTests {
 
         let childSnap = try #require(hierarchy.snapshot(for: child))
         #expect(childSnap.isIncomplete)
+
+        // dumpFast's bounded mode reads complete snapshots directly and falls back for incomplete or
+        // missing ones instead of printing an empty <AXUnknown>.
+        var fetched: [Accessibility.Element] = []
+        let fetch: (Accessibility.Element) -> [String: AnyObject]? = { element in
+            fetched.append(element)
+            return [kAXRoleAttribute: "AXGroup" as NSString]
+        }
+        let rootValues = XMLDumper.snapshotAttributes(in: hierarchy, for: root, orFetch: fetch)
+        #expect((rootValues?[kAXRoleAttribute] as? String) == "AXApplication")
+        #expect(fetched.isEmpty)
+
+        let childValues = XMLDumper.snapshotAttributes(in: hierarchy, for: child, orFetch: fetch)
+        #expect((childValues?[kAXRoleAttribute] as? String) == "AXGroup")
+        let missing = Accessibility.Element(pid: -1)
+        _ = XMLDumper.snapshotAttributes(in: hierarchy, for: missing, orFetch: fetch)
+        #expect(fetched == [child, missing])
     }
 
     @Test func variadicFetchManyReportsCallerLocationOnInvalidElement() {
