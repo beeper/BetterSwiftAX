@@ -2,7 +2,7 @@ import ApplicationServices
 import AccessibilityControl
 import Foundation
 
-struct AXHierarchyBuilder {
+nonisolated struct AXHierarchyBuilder {
     private static let kRoleCF = kAXRoleAttribute as CFString
     private static let kSubroleCF = kAXSubroleAttribute as CFString
     private static let kTitleCF = kAXTitleAttribute as CFString
@@ -19,8 +19,8 @@ struct AXHierarchyBuilder {
         kAXChildrenAttribute,
     ]
 
-    static func buildTree(for application: RunningApplicationItem) throws -> AXHierarchyNode {
-        let rootElement = Accessibility.Element(pid: application.pid)
+    static func buildTree(pid: pid_t, appName: String) throws -> AXHierarchyNode {
+        let rootElement = Accessibility.Element(pid: pid)
         let options = Accessibility.HierarchyOptions(
             arrayAttributes: [kAXChildrenAttribute],
             maxDepth: 120,
@@ -36,7 +36,7 @@ struct AXHierarchyBuilder {
         var nextID = 0
         return buildNode(
             element: rootElement,
-            appName: application.name,
+            appName: appName,
             hierarchy: hierarchy,
             ancestors: &ancestors,
             nextID: &nextID

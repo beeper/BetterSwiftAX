@@ -118,9 +118,9 @@ final class AccessibilityInspectorModel {
         if Task.isCancelled { return }
 
         do {
-            let app = selectedApplication
+            let (pid, appName) = (selectedApplication.pid, selectedApplication.name)
             let root = try await Task.detached(priority: .userInitiated) {
-                try AXHierarchyBuilder.buildTree(for: app)
+                try AXHierarchyBuilder.buildTree(pid: pid, appName: appName)
             }.value
             if Task.isCancelled { return }
             rootNode = root
