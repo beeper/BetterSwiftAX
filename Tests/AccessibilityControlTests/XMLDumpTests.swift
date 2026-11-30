@@ -57,6 +57,32 @@ struct XMLDumpTests {
         #expect(output.contains("reached max depth (0 >= 0)"))
     }
 
+    @Test func excludingPIIHidesCustomActionNameAndDescription() {
+        func line(_ name: String, excludingPII: Bool, describedAs desc: String?) -> (String, calls: Int) {
+            var calls = 0
+            var out = ""
+            let description: (() -> String)? = desc.map { d in { calls += 1; return d } }
+            XMLDumper.writeAction(.init(name), description: description, excludingPII: excludingPII, to: &out)
+            return (out, calls)
+        }
+        let custom = "Name:Pin Someone\nTarget:0x0\nSelector:(null)"
+
+        // Custom action, PII excluded: neither name nor description, and no description lookup.
+        let hidden = line(custom, excludingPII: true, describedAs: "Pin Someone")
+        #expect(hidden.0 == "<action></action>\n")
+        #expect(hidden.calls == 0)
+
+        // Standard actions are kept even when PII is excluded.
+        let press = line("AXPress", excludingPII: true, describedAs: "press")
+        #expect(press.0 == "<action name=\"AXPress\" description=\"press\"></action>\n")
+
+        // Without the PII flag, custom actions print in full; a nil description is skipped.
+        let shown = line(custom, excludingPII: false, describedAs: "Pin Someone")
+        #expect(shown.0.contains("description=\"Pin Someone\""))
+        #expect(shown.0.contains("name=\"Name:Pin Someone&#10;"))
+        #expect(line("AXPress", excludingPII: false, describedAs: nil).0 == "<action name=\"AXPress\"></action>\n")
+    }
+
     @Test func readsAppKitCustomActionDescriptionFromName() {
         let parse = Accessibility.Action.appKitCustomActionDescription
         #expect(parse("Name:Pin\nTarget:0x600000c1e2c0\nSelector:(null)") == "Pin")
