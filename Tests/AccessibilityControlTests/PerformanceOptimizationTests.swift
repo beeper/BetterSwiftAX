@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 import Testing
@@ -123,6 +124,26 @@ struct ObserverPoolTests {
 
         // Once all strong references are dropped, the pooled observer must deallocate cleanly.
         #expect(weakFirst == nil)
+    }
+
+    private static var finderPID: pid_t? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.processIdentifier
+    }
+
+    @Test(.enabled(if: Accessibility.isTrusted() && finderPID != nil, "needs Accessibility permission and Finder"))
+    func duplicateSubscriptionsSucceedAndCancelIndependently() throws {
+        // A single AXObserver rejects a second registration of the same (element, notification) with
+        // notificationAlreadyRegistered; the pool must not surface that to callers.
+        let app = Accessibility.Element(pid: try #require(Self.finderPID))
+        let first = try app.observe(.focusedWindowChanged) { _ in }
+        let second = try app.observe(.focusedWindowChanged) { _ in }
+
+        // Cancelling the pooled registration frees it on the shared observer (same run loop, so the
+        // removal is synchronous) without touching the dedicated one.
+        first.cancel()
+        let third = try app.observe(.focusedWindowChanged) { _ in }
+        second.cancel()
+        third.cancel()
     }
 }
 
