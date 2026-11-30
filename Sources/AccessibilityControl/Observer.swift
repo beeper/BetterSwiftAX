@@ -304,9 +304,18 @@ extension Accessibility.Element {
         line: UInt = #line,
         callback: @escaping Accessibility.Observer.Callback
     ) throws -> Accessibility.Observer.Token {
-        try ObserverPool.shared
-            .observer(pid: pid(file: file, line: line), on: runLoop, mode: mode, file: file, line: line)
-            .observe(notification, for: self, file: file, line: line, callback: callback)
+        let pid = try pid(file: file, line: line)
+        do {
+            return try ObserverPool.shared
+                .observer(pid: pid, on: runLoop, mode: mode, file: file, line: line)
+                .observe(notification, for: self, file: file, line: line, callback: callback)
+        } catch let error as AccessibilityError where error.code == .notificationAlreadyRegistered {
+            // One AXObserver accepts each (element, notification) pair only once, so a second
+            // subscription to the same pair gets its own observer, as every subscription did before
+            // pooling. Its token keeps that observer alive and cancels independently.
+            return try Accessibility.Observer(pid: pid, on: runLoop, mode: mode, file: file, line: line)
+                .observe(notification, for: self, file: file, line: line, callback: callback)
+        }
     }
 
     public func observe(
