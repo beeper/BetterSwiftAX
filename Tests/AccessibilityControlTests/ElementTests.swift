@@ -15,6 +15,20 @@ struct ElementTests {
     }
 }
 
+@Suite("dumpProperties")
+struct DumpPropertiesTests {
+    @Test(.enabled(if: Accessibility.isTrusted(), "needs Accessibility permission"))
+    func fallsBackToSingleReadsWhenBatchIsRejected() {
+        let element = Accessibility.Element.systemWide
+        // The system-wide element rejects AXUIElementCopyMultipleAttributeValues but answers single reads.
+        #expect(throws: AccessibilityError.self) {
+            try element.copyPresentAttributeValues([kAXRoleAttribute])
+        }
+        let role = element.dumpProperties().attributes.first { $0.0.value == kAXRoleAttribute }?.1
+        #expect((role as? String) == "AXSystemWide")
+    }
+}
+
 func expectCallerLocation(
     expectedLine: UInt,
     file: StaticString = #fileID,

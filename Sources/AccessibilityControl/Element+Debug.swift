@@ -19,7 +19,18 @@ public extension Accessibility.Element {
         }
         if let supportedAttrs = try? supportedAttributes() {
             let names = supportedAttrs.map(\.name.value)
-            let values = (try? copyPresentAttributeValues(names)) ?? [:]
+            let values: [String: Any]
+            if let batched = try? copyPresentAttributeValues(names) {
+                values = batched
+            } else {
+                // Some elements reject the batch call while answering single reads (the system-wide
+                // element fails with `invalidUIElement`), so read each attribute on its own.
+                var single: [String: Any] = [:]
+                for att in supportedAttrs {
+                    if let value = try? att() { single[att.name.value] = value }
+                }
+                values = single
+            }
             props.attributes.reserveCapacity(supportedAttrs.count)
             for att in supportedAttrs {
                 props.attributes.append((att.name, values[att.name.value] as Any))
