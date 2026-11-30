@@ -1,7 +1,7 @@
 import AppKit
 import AccessibilityControl
 
-final class AXHierarchyNode: NSObject {
+nonisolated final class AXHierarchyNode: NSObject, Sendable {
     let id: String
     let role: String
     let subrole: String?
@@ -132,7 +132,7 @@ final class AXHierarchyNode: NSObject {
     }
 }
 
-private extension String {
+nonisolated private extension String {
     var nonEmpty: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
