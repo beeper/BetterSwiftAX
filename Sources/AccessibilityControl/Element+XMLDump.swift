@@ -283,24 +283,12 @@ public struct XMLDumper {
             for (index, action) in actions.sorted(by: { $0.name.value < $1.name.value }).enumerated() {
                 output.write(whitespace2)
                 output.write("actions[\(index)]".asComment)
-                output.write("<action")
-
-                let actionName = action.name.value
-                // some action names (maybe menu items?) are weird and look something like:
-                //
-                // "Name:Pin <NAME OF A CHAT>
-                // Target:0x0
-                // Selector:(null)"
-                //
-                // (yes, including the newlines.) skip these if we are intending to exclude PII
-                // Custom actions carry user content in their name and description ("Pin <NAME OF A CHAT>").
-                if !(intendingToExcludePII && action.name.mayContainUserContent) {
-                    writeAttribute(to: &output, name: "name", value: actionName)
-                    if includeActionDesc {
-                        writeAttribute(to: &output, name: "description", value: action.description)
-                    }
-                }
-                output.write("></action>\n")
+                Self.writeAction(
+                    action.name,
+                    description: includeActionDesc ? { action.description } : nil,
+                    excludingPII: intendingToExcludePII,
+                    to: &output
+                )
             }
         }
 
@@ -414,6 +402,31 @@ public struct XMLDumper {
             ancestors: &ancestors,
             indentCache: &indentCache
         )
+    }
+
+    /// Writes one `<action …></action>` line. Some action names (custom actions, e.g. Messages'
+    /// conversation menu) look like
+    ///
+    ///     "Name:Pin <NAME OF A CHAT>
+    ///     Target:0x0
+    ///     Selector:(null)"
+    ///
+    /// (yes, including the newlines), and their description repeats that user content. With
+    /// `excludingPII`, both are left out and `description` is never called.
+    internal static func writeAction(
+        _ name: Accessibility.Action.Name,
+        description: (() -> String)?,
+        excludingPII: Bool,
+        to output: inout some TextOutputStream
+    ) {
+        output.write("<action")
+        if !(excludingPII && name.mayContainUserContent) {
+            writeAttribute(to: &output, name: "name", value: name.value)
+            if let description {
+                writeAttribute(to: &output, name: "description", value: description())
+            }
+        }
+        output.write("></action>\n")
     }
 
     /// Attribute values for `element` from a bounded `copyHierarchy` result. Elements the snapshot
