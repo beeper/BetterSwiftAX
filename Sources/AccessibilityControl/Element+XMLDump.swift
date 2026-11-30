@@ -384,10 +384,13 @@ public struct XMLDumper {
             requested.append(kAXChildrenAttribute)
         }
 
+        // Names go in `alsoFetching` so nothing is retried: one IPC per element.
+        let fetchOne: (Accessibility.Element) -> [String: AnyObject]? = {
+            try? $0.copyPresentAttributeValues([], alsoFetching: requested)
+        }
         let lookup: (Accessibility.Element) -> [String: AnyObject]?
         if maxArrayCount == nil && truncateStrings == nil {
-            // Names go in `alsoFetching` so nothing is retried: one IPC per element.
-            lookup = { try? $0.copyPresentAttributeValues([], alsoFetching: requested) }
+            lookup = fetchOne
         } else {
             let options = Accessibility.HierarchyOptions(
                 arrayAttributes: shallow ? nil : [kAXChildrenAttribute],
@@ -396,12 +399,7 @@ public struct XMLDumper {
                 truncateStrings: truncateStrings
             )
             let hierarchy = try element.copyHierarchy(requesting: requested, options: options)
-            lookup = { element in
-                guard let snapshot = hierarchy.snapshot(for: element) else { return nil }
-                var result: [String: AnyObject] = [:]
-                snapshot.forEachAttributeValue { name, value in result[name] = value }
-                return result
-            }
+            lookup = { Self.snapshotAttributes(in: hierarchy, for: $0, orFetch: fetchOne) }
         }
 
         var indentCache = [""]
@@ -416,6 +414,23 @@ public struct XMLDumper {
             ancestors: &ancestors,
             indentCache: &indentCache
         )
+    }
+
+    /// Attribute values for `element` from a bounded `copyHierarchy` result. Elements the snapshot
+    /// is missing or marks uninspectable (`{ "incmplt": true }`) are read with `fetch` instead, so their
+    /// subtree is still dumped. Those reads are not bound by `maxArrayCount` / `truncateStrings`,
+    /// which only `AXUIElementCopyHierarchy` enforces.
+    internal static func snapshotAttributes(
+        in hierarchy: Accessibility.HierarchyResult,
+        for element: Accessibility.Element,
+        orFetch fetch: (Accessibility.Element) -> [String: AnyObject]?
+    ) -> [String: AnyObject]? {
+        guard let snapshot = hierarchy.snapshot(for: element), !snapshot.isIncomplete else {
+            return fetch(element)
+        }
+        var result: [String: AnyObject] = [:]
+        snapshot.forEachAttributeValue { name, value in result[name] = value }
+        return result
     }
 
     private func dumpSnapshotNode(
