@@ -35,13 +35,14 @@ private struct BreadthFirstTraversalState<Node> {
 /// runs out of discovered nodes to yield, then expands up to `expansionBatch` pending nodes at once.
 ///
 /// Deferring keeps `prefix(n)` cheap: a wide level discovered by one expansion is yielded without
-/// fetching anything else. `expansionBatch: 1` expands strictly one node at a time in BFS order,
-/// which callers that stop on a property found *during* expansion (a search hit) use to avoid
-/// fetching past the hit.
+/// fetching anything else. The default `expansionBatch: 1` expands strictly one node at a time in
+/// BFS order, so early-exiting callers never fetch past what they consume (on Messages, the first 25
+/// elements take ~10-25% less time than with unbounded batches; full walks are unchanged). Each
+/// expansion is its own IPC, so larger batches save nothing.
 internal func breadthFirstTraverse<Node>(
     root: Node,
     maxTraversalComplexity: Int,
-    expansionBatch: Int = .max,
+    expansionBatch: Int = 1,
     onLimitReached: ((Int, Int) -> Void)? = nil,
     childrenOf: @escaping (Node) -> [Node]?
 ) -> AnySequence<Node> {
@@ -127,7 +128,6 @@ public extension Accessibility.Element {
         let seq = breadthFirstTraverse(
             root: self,
             maxTraversalComplexity: maxTraversalComplexity,
-            expansionBatch: 1,
             onLimitReached: { complexity, queueCount in
                 logAccessibilityError("Recursive children traversal complexity limit hit (\(complexity) >= \(maxTraversalComplexity), queue count: \(queueCount)); terminating early")
             }

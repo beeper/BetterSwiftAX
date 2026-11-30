@@ -165,22 +165,22 @@ struct TraversalTests {
     @Test func prefixOnlyExpandsWhatItNeeds() {
         let tree = Self.completeTree(depth: 4, fanout: 3)
         var expansions = 0
-        let seq = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000) { node -> [Int]? in
+        let unbounded = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000, expansionBatch: .max) { node -> [Int]? in
             expansions += 1
             return tree[node]
         }
         // Expand [0] → 1...3, [1,2,3] → 4...12, [4...12] → 13...39. That's 13 expansions for 25 nodes,
         // where expanding every yielded node would cost 25.
-        #expect(Array(seq.prefix(25)) == Array(0..<25))
+        #expect(Array(unbounded.prefix(25)) == Array(0..<25))
         #expect(expansions == 13)
 
-        // One at a time: 25 nodes are reachable after expanding 0...8.
+        // The default expands one at a time: 25 nodes are reachable after expanding 0...7.
         expansions = 0
-        let single = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000, expansionBatch: 1) { node -> [Int]? in
+        let byDefault = breadthFirstTraverse(root: 0, maxTraversalComplexity: 1_000) { node -> [Int]? in
             expansions += 1
             return tree[node]
         }
-        #expect(Array(single.prefix(25)) == Array(0..<25))
+        #expect(Array(byDefault.prefix(25)) == Array(0..<25))
         #expect(expansions == 8)
     }
 
