@@ -144,6 +144,7 @@ public struct XMLDumper {
         preamble: String? = nil,
     ) throws {
         var indentCache = [""]
+        var ancestors = Set<Accessibility.Element>()
         try dumpImpl(
             element,
             to: &output,
@@ -151,6 +152,7 @@ public struct XMLDumper {
             indent: indent,
             shallow: shallow,
             preamble: preamble,
+            ancestors: &ancestors,
             indentCache: &indentCache,
             retryBudget: adaptiveDroppedAttributeRetry ? Accessibility.DroppedAttributeRetryBudget() : nil
         )
@@ -163,6 +165,7 @@ public struct XMLDumper {
         indent: Int,
         shallow: Bool?,
         preamble: String?,
+        ancestors: inout Set<Accessibility.Element>,
         indentCache: inout [String],
         retryBudget: Accessibility.DroppedAttributeRetryBudget?
     ) throws {
@@ -236,6 +239,17 @@ public struct XMLDumper {
             return
         }
 
+        // Some apps (e.g. Font Book) report trees in which an element is its own descendant; without
+        // this the recursion only ends when the stack overflows. Shallow dumps never recurse, so an
+        // element-valued attribute or section pointing back up the tree is still printed.
+        if !shallow {
+            if !ancestors.insert(element).inserted {
+                writeCommentLine("⚠️ cycle detected", whitespace: whitespace, to: &output)
+                return
+            }
+        }
+        defer { if !shallow { ancestors.remove(element) } }
+
         // Attributes that contain ui elements (as opposed to string/rect/etc.) are emitted
         // as child XML elements instead of XML attributes. Only emit attributes reported by
         // supportedNames (not unlisted extras like AXSections that were piggybacked on the batch).
@@ -267,7 +281,7 @@ public struct XMLDumper {
                 output.write(attributeContainingElementsName)
                 output.write(">\n")
                 for contained in containedElements {
-                    try dumpImpl(contained, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache, retryBudget: retryBudget)
+                    try dumpImpl(contained, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, ancestors: &ancestors, indentCache: &indentCache, retryBudget: retryBudget)
                 }
                 output.write(whitespace2)
                 output.write("</")
@@ -323,7 +337,7 @@ public struct XMLDumper {
                 if let rawObject = section["SectionObject"],
                    let sectionElement = Accessibility.Element(erased: rawObject as AnyObject) {
                     output.write(">\n")
-                    try dumpImpl(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, indentCache: &indentCache, retryBudget: retryBudget)
+                    try dumpImpl(sectionElement, to: &output, depth: depth + 1, indent: indent + 2, shallow: true, preamble: nil, ancestors: &ancestors, indentCache: &indentCache, retryBudget: retryBudget)
                     output.write(whitespace2)
                     output.write("</section>\n")
                 } else {
@@ -341,7 +355,7 @@ public struct XMLDumper {
 
         guard let children else { return }
         for (index, child) in children.enumerated() {
-            try dumpImpl(child, to: &output, depth: depth + 1, indent: indent + 1, shallow: nil, preamble: "children[\(index)]", indentCache: &indentCache, retryBudget: retryBudget)
+            try dumpImpl(child, to: &output, depth: depth + 1, indent: indent + 1, shallow: nil, preamble: "children[\(index)]", ancestors: &ancestors, indentCache: &indentCache, retryBudget: retryBudget)
         }
     }
 
