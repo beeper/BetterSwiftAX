@@ -185,9 +185,9 @@ extension AXTool {
                 return "\(sink.utf8.count) bytes"
             }
 
-            measure("dumpXML (full, adaptive retry)") {
+            measure("dumpXML (full, retry every dropped attribute)") {
                 var sink = ""
-                try app.dumpXML(to: &sink, excludingPII: true, fast: false, adaptiveDroppedAttributeRetry: true)
+                try app.dumpXML(to: &sink, excludingPII: true, fast: false, adaptiveDroppedAttributeRetry: false)
                 return "\(sink.utf8.count) bytes"
             }
 
