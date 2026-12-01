@@ -61,9 +61,12 @@ public struct XMLDumper {
     public var includeActions = true
     public var includeSections = true
     public var shallow = false
-    /// When `true`, each dump uses an `Accessibility.DroppedAttributeRetryBudget` to stop retrying
-    /// attribute names the batch fetch keeps dropping. A heuristic; off by default.
-    public var adaptiveDroppedAttributeRetry = false
+    /// When `true` (the default), each dump uses an `Accessibility.DroppedAttributeRetryBudget` to stop
+    /// retrying attribute names the batch fetch keeps dropping. Without it, every dropped name is
+    /// re-read one IPC at a time on every element: on Font Book that is ~2,000 reads per dump, none
+    /// of which succeed, and makes the dump ~50% slower. Set `false` for an app that answers a
+    /// name only on a few late elements.
+    public var adaptiveDroppedAttributeRetry = true
 
     public init(
         maxDepth: Int? = nil,
@@ -74,7 +77,7 @@ public struct XMLDumper {
         includeActions: Bool = true,
         includeSections: Bool = true,
         shallow: Bool = false,
-        adaptiveDroppedAttributeRetry: Bool = false
+        adaptiveDroppedAttributeRetry: Bool = true
     ) {
         self.adaptiveDroppedAttributeRetry = adaptiveDroppedAttributeRetry
         self.maxDepth = maxDepth
@@ -575,7 +578,7 @@ public extension Accessibility.Element {
         fast: Bool = false,
         maxArrayCount: Int? = nil,
         truncateStrings: Bool? = nil,
-        adaptiveDroppedAttributeRetry: Bool = false,
+        adaptiveDroppedAttributeRetry: Bool = true,
     ) throws {
         var excludedAttributes = excludedAttributes
         if excludingPII {

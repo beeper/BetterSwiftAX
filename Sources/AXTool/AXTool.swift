@@ -42,8 +42,8 @@ extension AXTool {
         @Flag(name: [.customLong("no-actions")], help: "Skips dumping actions.")
         var excludeActions = false
 
-        @Flag(name: [.customLong("adaptive-retry")], help: "Stops retrying attributes the batch fetch keeps dropping (see XMLDumper.adaptiveDroppedAttributeRetry).")
-        var adaptiveRetry = false
+        @Flag(name: [.customLong("adaptive-retry")], inversion: .prefixedNo, help: "Stops retrying attributes the batch fetch keeps dropping (see XMLDumper.adaptiveDroppedAttributeRetry).")
+        var adaptiveRetry = true
 
         @Flag(name: [.customShort("f"), .customLong("fast")], help: "Dumps only a standard attribute set (no actions or sections), much faster.")
         var fast = false
