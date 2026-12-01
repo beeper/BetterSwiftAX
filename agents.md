@@ -14,4 +14,4 @@ swift run -c release AXTool bench --pid <pid> -n 10
 
 When you're done, quit only that instance (`kill <pid>`), never the user's.
 
-Benchmark output must stay content-free: print timings and counts, never attribute values, identifiers, or message text.
+Benchmark output must stay content-free: print timings, counts, and roles, never other attribute values, identifiers, or message text.
