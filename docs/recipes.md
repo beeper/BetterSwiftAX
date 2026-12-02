@@ -114,7 +114,9 @@ try window.publisher(for: .windowMoved) { _ in
 ## Element under the mouse
 
 ```swift
-let point = NSEvent.mouseLocation  // convert to top-left-origin screen coords first
+// AX uses top-left-origin screen coordinates; NSEvent.mouseLocation is bottom-left-origin
+let mouse = NSEvent.mouseLocation
+let point = CGPoint(x: mouse.x, y: NSScreen.screens[0].frame.height - mouse.y)
 if let element = Accessibility.Element.systemWide.elementAtScreenPoint(point) {
     print(try element.role())
 }

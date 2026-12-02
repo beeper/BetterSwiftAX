@@ -47,7 +47,7 @@ If you already know HIServices, this table is most of the learning curve:
 
 The wrapper around `AXUIElement`. Create one from a pid (`Element(pid:)`), from the system-wide element (`Element.systemWide`), from a raw `AXUIElement` (`Element(raw:)`), or from an untyped `CFTypeRef` you got out of some other API (`Element(erased:)`, failable). `NSRunningApplication` also has a convenience: `app._accessibilityElement`.
 
-Elements are `Equatable` via `CFEqual`. The underlying `raw: AXUIElement` is always public — see [Escape hatches](#escape-hatches-when-to-go-raw).
+Elements are value types: `Hashable` via `CFEqual`/`CFHash`, and `Sendable`. The underlying `raw: AXUIElement` is always public — see [Escape hatches](#escape-hatches-when-to-go-raw).
 
 ### Attributes: `Attribute<Value>`, `MutableAttribute<Value>`, `ParameterizedAttribute<Parameter, Return>`
 
