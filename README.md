@@ -46,7 +46,12 @@ In `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/TextsHQ/BetterSwiftAX", branch: "main"),
+    .package(url: "https://github.com/beeper/BetterSwiftAX", from: "0.5.0"),
+],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "BetterSwiftAX", package: "BetterSwiftAX"),
+    ]),
 ]
 ```
 

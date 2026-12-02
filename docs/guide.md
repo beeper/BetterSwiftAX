@@ -161,7 +161,7 @@ Non-obvious invariants that will bite you (or an LLM) if unstated:
 
 - **Retain observer tokens.** The subscription lives exactly as long as the `Token`/`AnyCancellable`.
 - **Observers need a running run loop** (default `RunLoop.current`).
-- **`AXUIElement` instances are not pooled.** Two fetches of the "same" UI object may return different object instances, and an instance may be reused for a different object later. Never dedupe by identity (`ObjectIdentifier`, `Set`); use `==` (`CFEqual`) for point comparisons only. This is also why `recursiveChildren()` uses a complexity budget instead of a visited-set.
+- **`AXUIElement` instances are not pooled.** Two fetches of the "same" UI object may return different object instances, and an instance may be reused for a different object later. Never dedupe by identity (`ObjectIdentifier`, `===`). `Element`'s `==` and `Hashable` use `CFEqual`/`CFHash`, so a `Set<Accessibility.Element>` is fine within one pass over the tree (the XML dumpers use one to stop at cycles), but don't keep one across UI changes. `recursiveChildren()` uses a complexity budget rather than a visited set.
 - **Everything can throw at any time** — elements are invalidated whenever the target app changes its UI. Treat `try?` on individual reads as normal, not lazy.
 - **Hung apps block you.** AX calls into an unresponsive app stall for the default timeout; call `setMessagingTimeout(_:)` on the element (or on `.systemWide` to change the global default for your process) before touching apps you don't control.
 - **Type mismatches surface as thrown `.failure`**, not as `nil`. If a read inexplicably fails, re-try with `Attribute<Any>` and look at the real type.
